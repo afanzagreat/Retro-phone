@@ -7,11 +7,14 @@ from PIL import Image
 from scipy.io import wavfile
 from scipy.signal import butter, sosfilt
 from common import *
+import common
+# no red phone to reflect here: neutral dark floor for all chrome
+common.env.__defaults__ = ((0.16, 0.16, 0.18),)
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else 'out_clock'
 os.makedirs(OUT, exist_ok=True)
 SR = 44100
-TW, TH = 240, 470          # one tube
+TW, TH = 360, 700          # one tube
 CX = TW / 2
 
 
@@ -30,10 +33,6 @@ def tube_mask(w, h, cx, top, bottom, rad):
     return blur(m, 0.7)
 
 
-def digit_mask(d, size=250, cy=262):
-    return text_mask(TW, TH, d, 'Nixie One', size, CX, cy)
-
-
 def save_add(rgb_add, name):
     """Save light meant to be ADDED on screen: alpha = brightness, colour = hue."""
     a = np.clip(rgb_add.max(-1), 0, 1)
@@ -41,85 +40,90 @@ def save_add(rgb_add, name):
     to_image(np.clip(rgb, 0, 1), a).save(f'{OUT}/{name}.png')
 
 
+def digit_mask(d, size=420, cy=380):
+    m = text_mask(TW, TH, d, 'Nixie One', size, CX, cy)
+    # real cathodes are round wires: thicken the thin font strokes a little
+    return np.clip(cv2.dilate(m, np.ones((3, 3), np.uint8)), 0, 1)
+
+
+R_T = 152
+TOP, BOTTOM = 26, 612
+
+
 def tube():
     x, y, _, _ = grid(TW, TH, 0, 0)
-    R = 104
-    top, bottom = 22, 418
-    m = tube_mask(TW, TH, CX, top, bottom, R)
-    # back: dark interior with a faint back plate glow
-    inner = np.stack([0.055 + 0 * x, 0.045 + 0 * x, 0.04 + 0 * x], -1)
-    shade = np.clip(1 - (np.abs(x - CX) / R) ** 2, 0, 1)[..., None]
-    inner = inner * (0.55 + 0.6 * shade)
+    R = R_T
+    m = tube_mask(TW, TH, CX, TOP, BOTTOM, R)
+    rel = (x - CX) / R
+    inner = np.stack([0.05 + 0 * x, 0.038 + 0 * x, 0.032 + 0 * x], -1)
+    cyl = np.clip(1 - rel ** 2, 0, 1)[..., None]
+    inner = inner * (0.45 + 0.8 * cyl)
     rgb, a = np.zeros((TH, TW, 3)), np.zeros((TH, TW))
     rgb, a = over(rgb, a, inner, m)
-    # stacked, unlit cathode wires: every digit, a little blurred by depth
-    order = '1694827350'
-    for k, d in enumerate(order):
-        dm = digit_mask(d)
-        dm = blur(dm, 0.4 + k * 0.12)
-        col = np.array([0.50, 0.45, 0.40]) * (0.9 - k * 0.05)
-        rgb, a = over(rgb, a, np.broadcast_to(col, (TH, TW, 3)), dm * 0.30 * m)
-    # support rods and the mica spacer at the bottom
-    for rx in (CX - 82, CX + 82):
-        rod = np.clip(1.6 - np.abs(x - rx), 0, 1) * (y > 110) * (y < 405)
-        rgb, a = over(rgb, a, np.broadcast_to(np.array([0.55, 0.52, 0.5]), (TH, TW, 3)), rod * 0.7)
-    mica = np.clip(1 - ((x - CX) / 92) ** 2 - ((y - 398) / 9) ** 2, 0, 1) ** 0.3
-    rgb, a = over(rgb, a, np.broadcast_to(np.array([0.75, 0.72, 0.66]), (TH, TW, 3)), mica * 0.55)
-    # black socket the tube stands in
+    # the other nine cathodes, stacked behind, barely visible
+    for k, d in enumerate('1694827350'):
+        dm = blur(digit_mask(d), 0.9 + k * 0.28)
+        rgb, a = over(rgb, a, np.broadcast_to(np.array([0.36, 0.31, 0.27]) * (1 - k * 0.04), (TH, TW, 3)), dm * 0.12 * m)
+    for rx in (CX - 0.8 * R, CX + 0.8 * R):
+        rod = np.clip(1.8 - np.abs(x - rx), 0, 1) * (y > 150) * (y < 595)
+        rgb, a = over(rgb, a, np.broadcast_to(np.array([0.42, 0.40, 0.38]), (TH, TW, 3)), rod * 0.6)
+    mica = np.clip(1 - ((x - CX) / (R * 0.9)) ** 2 - ((y - 588) / 12) ** 2, 0, 1) ** 0.3
+    rgb, a = over(rgb, a, np.broadcast_to(np.array([0.62, 0.58, 0.52]), (TH, TW, 3)), mica * 0.4)
+    # socket
     def sock(c):
-        c.move_to(CX - R - 8, 410); c.line_to(CX + R + 8, 410)
-        c.line_to(CX + R + 2, TH - 4); c.line_to(CX - R - 2, TH - 4); c.close_path(); c.fill()
+        c.move_to(CX - R - 10, 600); c.line_to(CX + R + 10, 600)
+        c.line_to(CX + R + 2, TH - 6); c.line_to(CX - R - 2, TH - 6); c.close_path(); c.fill()
     sm = path_mask(TW, TH, sock)
-    sh = bevel_height(sm, 10)
-    rgb, a = over(rgb, a, plastic(np.broadcast_to(np.array([0.03, 0.03, 0.035]), (TH, TW, 3)), normals(sh), ks_soft=0.25, shin_soft=8), sm)
+    sh = bevel_height(sm, 14)
+    rgb, a = over(rgb, a, plastic(np.broadcast_to(np.array([0.03, 0.03, 0.035]), (TH, TW, 3)), normals(sh), ks_tight=0.6, shin_tight=80, ks_soft=0.25, shin_soft=8), sm)
     to_image(rgb, a).save(f'{OUT}/tube_back.png')
 
-    # glowing digits, added on top of the back
+    # glowing digits (added on screen): hot core, orange glow, and a haze that lights the whole tube
     for d in '0123456789':
         dm = digit_mask(d)
-        core = blur(dm, 0.8)
-        g1 = blur(dm, 5)
-        g2 = blur(dm, 18)
-        light = (core[..., None] * np.array([1.0, 0.86, 0.62]) * 1.15 +
-                 g1[..., None] * np.array([1.0, 0.42, 0.08]) * 1.6 +
-                 g2[..., None] * np.array([0.95, 0.28, 0.04]) * 1.6)
-        light = light * m[..., None]
-        save_add(light, f'nixie_{d}')
+        core = blur(dm, 1.0)
+        g1 = blur(dm, 7)
+        g2 = blur(dm, 26)
+        haze = blur(dm, 80); haze = haze / (haze.max() + 1e-6)
+        light = (core[..., None] * np.array([1.0, 0.88, 0.66]) * 1.25 +
+                 g1[..., None] * np.array([1.0, 0.44, 0.07]) * 2.2 +
+                 g2[..., None] * np.array([1.0, 0.30, 0.04]) * 2.2 +
+                 haze[..., None] * np.array([0.85, 0.22, 0.02]) * 0.22)
+        # the glow catches the glass edges and the mica at the bottom
+        rim = np.exp(-((np.abs(rel) - 0.94) / 0.04) ** 2) * (y > 120)
+        light += rim[..., None] * np.array([1.0, 0.4, 0.06]) * 0.14
+        light += (mica * 0.18)[..., None] * np.array([1.0, 0.45, 0.1])
+        save_add(light * m[..., None], f'nixie_{d}')
 
-    # front: hexagonal anode mesh + glass reflections
+    # front: fine dark anode mesh + curved glass reflections
     rgb, a = np.zeros((TH, TW, 3)), np.zeros((TH, TW))
-    hx = 9.0
-    u = x / hx
-    v = (y - 0.5 * x) / (hx * 0.866)
-    def line_d(t):
-        return np.abs(t - np.round(t))
+    hx = 15.0
     mesh = np.zeros((TH, TW), np.float32)
     for fx, fy in ((1, 0), (0.5, 0.866), (-0.5, 0.866)):
         t = (x * fx + y * fy) / hx
-        mesh = np.maximum(mesh, np.clip(1 - line_d(t) * hx / 0.9, 0, 1))
-    mesh_area = (y > 118) & (y < 408) & (np.abs(x - CX) < R - 6)
-    mesh = mesh * mesh_area * 0.5
-    rgb, a = over(rgb, a, np.broadcast_to(np.array([0.10, 0.09, 0.08]), (TH, TW, 3)), mesh)
-    # glass: bright streak on the left, rim light, dome highlight, faint right reflection
-    rel = (x - CX) / R
-    streak = np.exp(-((rel + 0.62) / 0.07) ** 2) * 0.55 + np.exp(-((rel + 0.42) / 0.03) ** 2) * 0.25
-    right = np.exp(-((rel - 0.78) / 0.05) ** 2) * 0.22
-    rim = np.clip(np.abs(rel) - 0.9, 0, 0.1) * 6
-    dome = np.exp(-(((x - CX + 30) / 40) ** 2 + ((y - 60) / 18) ** 2)) * 0.6
-    gl = np.clip((streak + right + rim) * (y > top + 30) + dome, 0, 0.9) * m
+        mesh = np.maximum(mesh, np.clip(1 - np.abs(t - np.round(t)) * hx / 0.75, 0, 1))
+    area = (y > 150) & (y < 598) & (np.abs(x - CX) < R - 8)
+    rgb, a = over(rgb, a, np.broadcast_to(np.array([0.04, 0.035, 0.03]), (TH, TW, 3)), mesh * area * 0.38)
+    streak = np.exp(-((rel + 0.62) / 0.09) ** 2) * 0.30 + np.exp(-((rel + 0.44) / 0.025) ** 2) * 0.45
+    right = np.exp(-((rel - 0.74) / 0.06) ** 2) * 0.16
+    body = (y > TOP + R * 0.6)
+    dome = np.exp(-(((x - CX + R * 0.3) / (R * 0.38)) ** 2 + ((y - TOP - R * 0.35) / (R * 0.18)) ** 2)) * 0.55
+    gl = np.clip((streak + right) * body + dome, 0, 0.85) * m
     rgb, a = over(rgb, a, np.ones((TH, TW, 3)), gl)
-    outline = np.clip(m - blur(m, 1.5) * 0 - tube_mask(TW, TH, CX, top + 2, bottom, R - 2), 0, 1) * 0.5
-    rgb, a = over(rgb, a, np.ones((TH, TW, 3)) * 0.8, outline)
+    edge = np.clip(m - tube_mask(TW, TH, CX, TOP + 3, BOTTOM, R - 3), 0, 1)
+    rgb, a = over(rgb, a, np.ones((TH, TW, 3)) * 0.85, edge * 0.55)
+    inner_edge = np.clip(tube_mask(TW, TH, CX, TOP + 3, BOTTOM, R - 3) - tube_mask(TW, TH, CX, TOP + 9, BOTTOM, R - 9), 0, 1)
+    rgb, a = over(rgb, a, np.zeros((TH, TW, 3)), inner_edge * 0.35)
     to_image(rgb, a).save(f'{OUT}/tube_front.png')
 
 
 def neon():
-    W, H = 80, TH
+    W, H = 90, 300
     x, y, _, _ = grid(W, H, 0, 0)
     rgb, a = np.zeros((H, W, 3)), np.zeros((H, W))
     glow = np.zeros((H, W, 3))
-    for by in (200, 312):
-        cap = np.clip(1 - ((x - W / 2) / 15) ** 2 - ((y - by) / 30) ** 2, 0, 1)
+    for by in (90, 210):
+        cap = np.clip(1 - ((x - W / 2) / 17) ** 2 - ((y - by) / 34) ** 2, 0, 1)
         capm = (cap > 0).astype(np.float32)
         capm = blur(capm, 0.7)
         body = np.broadcast_to(np.array([0.08, 0.07, 0.07]), (H, W, 3))
@@ -146,32 +150,6 @@ def black_steel():
     v = 0.135 + 0.012 * n1 + 0.010 * n2
     rgb = np.stack([v * 0.97, v * 0.99, v * 1.05], -1)
     Image.fromarray((np.clip(rgb, 0, 1) * 255).astype(np.uint8)).save(f'{OUT}/black_steel.png')
-
-
-def knob():
-    S = 300
-    x, y, r, th = grid(S, S)
-    rgb, a = np.zeros((S, S, 3)), np.zeros((S, S))
-    skirt = disc(r, 104)
-    sh = blur(disc(np.hypot(x - 8, y - 12), 110), 9) * 0.7
-    rgb, a = over(rgb, a, np.zeros((S, S, 3)), sh)
-    h = bevel_height(skirt, 12) + 1.4 * np.cos(th * 40) * (r > 84) * skirt
-    def head(c):
-        c.arc(S / 2, S / 2, 70, 0, 2 * math.pi); c.fill()
-        c.move_to(S / 2 - 36, S / 2); c.line_to(S / 2 - 15, S / 2 - 135)
-        c.curve_to(S / 2 - 8, S / 2 - 145, S / 2 + 8, S / 2 - 145, S / 2 + 15, S / 2 - 135)
-        c.line_to(S / 2 + 36, S / 2); c.close_path(); c.fill()
-    hm = path_mask(S, S, head)
-    hh = bevel_height(hm, 20) + 14
-    h = np.where(hm > 0.5, np.maximum(h, hh), h)
-    m = np.maximum(skirt, hm)
-    col = plastic(np.broadcast_to(np.array([0.035, 0.033, 0.032]), (S, S, 3)), normals(blur(h, 0.8)), ks_tight=0.75, shin_tight=90, ks_soft=0.2, shin_soft=8)
-    hsh = blur(np.roll(np.roll(hm, 6, 0), 4, 1), 5) * (1 - hm) * skirt * 0.6
-    col = col * (1 - hsh[..., None])
-    line = np.clip(3.2 - np.abs(x), 0, 1) * (y < -40) * (y > -128)
-    col = col * (1 - line[..., None]) + np.array([0.93, 0.92, 0.88]) * line[..., None]
-    rgb, a = over(rgb, a, col, m)
-    to_image(rgb, a).save(f'{OUT}/knob.png')
 
 
 def lamps():
@@ -275,7 +253,75 @@ def tick():
     write('tick', band(s, 500, 8000), 0.4)
 
 
+def toggle(up):
+    W, H = 280, 440
+    cx, cy = W / 2, H / 2
+    x, y, r, th = grid(W, H, cx, cy)
+    rgb, a = np.zeros((H, W, 3)), np.zeros((H, W))
+    washer = disc(r, 92)
+    rgb, a = over(rgb, a, np.zeros((H, W, 3)), blur(disc(np.hypot(x - 8, y - 12), 94), 8) * 0.7)
+    wh = 6 * np.sqrt(np.clip(1 - (r / 92) ** 2, 0, 1)) + 1.5 * np.cos(r * 0.9) * (r < 92)
+    rgb, a = over(rgb, a, chrome(normals(blur(wh, 0.8)), tint=(0.55, 0.56, 0.58)), washer)
+    def hexp(c):
+        for k in range(6):
+            ang = math.pi / 6 + k * math.pi / 3
+            (c.move_to if k == 0 else c.line_to)(cx + 74 * math.cos(ang), cy + 74 * math.sin(ang))
+        c.close_path(); c.fill()
+    hm = path_mask(W, H, hexp)
+    rgb, a = over(rgb, a, np.zeros((H, W, 3)), blur(np.roll(np.roll(hm, 8, 0), 5, 1), 5) * 0.6)
+    nut_h = np.minimum(bevel_height(hm, 16), 16)
+    rgb, a = over(rgb, a, chrome(normals(nut_h)), hm)
+    bm = disc(r, 42)
+    bh = np.sqrt(np.clip(42 ** 2 - r ** 2, 0, None)) * 0.55 + 0.6 * np.sin(r * 1.1) * (r > 26)
+    rgb, a = over(rgb, a, chrome(normals(blur(bh, 0.8))), bm)
+    rgb, a = over(rgb, a, np.zeros((H, W, 3)), disc(r, 24) * 0.85)
+    sgn = -1 if up else 1
+    LEN = 158.0
+    along = y * sgn
+    tt = np.clip(along / LEN, 0, 1)
+    wid = 21 - 7 * tt
+    inrod = (along >= 0) & (along <= LEN)
+    d = np.abs(x)
+    rod_h = np.where(inrod, np.sqrt(np.clip(wid ** 2 - d ** 2, 0, None)) + 30 * tt, 0)
+    rod_m = np.clip(wid - d + 0.5, 0, 1) * inrod
+    br = np.hypot(x, y - sgn * LEN)
+    ball_h = np.sqrt(np.clip(30 ** 2 - br ** 2, 0, None)) + 30
+    lev_h = np.maximum(rod_h, ball_h * (br < 30))
+    lev_m = np.maximum(rod_m, disc(br, 30))
+    lsh = blur(np.roll(np.roll(lev_m, 30, 0), 20, 1), 11) * 0.65
+    rgb, a = over(rgb, a, np.zeros((H, W, 3)), lsh)
+    lev = chrome(normals(blur(lev_h, 0.9)))
+    ao = np.clip(1 - tt * 3, 0, 1) * 0.45 * inrod
+    lev = lev * (1 - ao[..., None])
+    rgb, a = over(rgb, a, lev, lev_m)
+    to_image(rgb, a).save(f'{OUT}/toggle_{"up" if up else "down"}.png')
+
+
+def knob():
+    S = 360
+    x, y, r, th = grid(S, S)
+    rgb, a = np.zeros((S, S, 3)), np.zeros((S, S))
+    rgb, a = over(rgb, a, np.zeros((S, S, 3)), blur(disc(np.hypot(x - 10, y - 14), 150), 12) * 0.75)
+    sk = disc(r, 150)
+    sk_h = 22 * np.sqrt(np.clip(1 - ((r - 110) / 40) ** 2, 0, 1)) * (r > 70) + 3 * np.cos(th * 60) * (r > 128)
+    rgb, a = over(rgb, a, chrome(normals(blur(sk_h, 0.8))), sk)
+    def head(c):
+        c.arc(S / 2, S / 2, 92, 0, 2 * math.pi); c.fill()
+        c.move_to(S / 2 - 46, S / 2); c.line_to(S / 2 - 18, S / 2 - 160)
+        c.curve_to(S / 2 - 10, S / 2 - 174, S / 2 + 10, S / 2 - 174, S / 2 + 18, S / 2 - 160)
+        c.line_to(S / 2 + 46, S / 2); c.close_path(); c.fill()
+    hm = path_mask(S, S, head)
+    rgb, a = over(rgb, a, np.zeros((S, S, 3)), blur(np.roll(np.roll(hm, 12, 0), 8, 1), 8) * 0.7)
+    hh = bevel_height(hm, 34) + 10 * blur(hm, 30)
+    col = plastic(np.broadcast_to(np.array([0.045, 0.042, 0.04]), (S, S, 3)), normals(blur(hh, 1.2)),
+                  ks_tight=0.95, shin_tight=110, ks_soft=0.35, shin_soft=7, ambient=0.6)
+    line = np.clip(4.2 - np.abs(x), 0, 1) * (y < -50) * (y > -150)
+    col = col * (1 - line[..., None]) + np.array([0.95, 0.94, 0.9]) * line[..., None]
+    rgb, a = over(rgb, a, col, hm)
+    to_image(rgb, a).save(f'{OUT}/knob.png')
+
+
 if __name__ == '__main__':
-    tube(); neon(); black_steel(); knob(); lamps(); slide_tile()
+    tube(); neon(); black_steel(); knob(); lamps(); slide_tile(); toggle(True); toggle(False)
     twin_bell(); rising(); tick()
     print('clock art written to', OUT)

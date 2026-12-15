@@ -3,6 +3,7 @@ package com.retro.clock
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
@@ -20,9 +21,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * A row of nixie tubes: four big digits with a neon colon, and optionally two small
- * tubes underneath (seconds). Digits cross-fade like real cathodes warming up.
- * Tubes can also be dragged up/down to set a number (see [onDrag]).
+ * Four big nixie tubes. Tall spaces stack them 2 over 2 (hours over minutes, with the neon
+ * colon lying between the rows); wide spaces put them in one row. Digits cross-fade like real
+ * cathodes warming up. Tubes can be dragged up/down to set a number (see [onDrag]).
  */
 class NixieDisplay(c: Context) : View(c) {
     private val back = Look.bmp(c, R.drawable.tube_back)
@@ -40,77 +41,96 @@ class NixieDisplay(c: Context) : View(c) {
     }
     private val dst = RectF()
 
-    private val cur = CharArray(6) { ' ' }
-    private val prev = CharArray(6) { ' ' }
-    private val changed = LongArray(6)
+    private val cur = CharArray(4) { ' ' }
+    private val prev = CharArray(4) { ' ' }
+    private val changed = LongArray(4)
     private var colon = true
-    private var hasSmall = false
 
-    /** Called with the big-tube pair (0 = left pair, 1 = right pair) and +1/-1 steps while dragging. */
+    /** Called with the pair (0 = hours/top or left, 1 = minutes/bottom or right) and +1/-1 steps while dragging. */
     var onDrag: ((pair: Int, step: Int) -> Unit)? = null
 
+    @Suppress("UNUSED_PARAMETER")
     fun show(big: String, colonOn: Boolean, small: String? = null) {
         val now = SystemClock.uptimeMillis()
-        val all = big.padEnd(4).take(4) + (small ?: "  ").padEnd(2).take(2)
-        for (i in 0 until 6) {
+        val all = big.padEnd(4).take(4)
+        for (i in 0 until 4) {
             if (all[i] != cur[i]) {
                 prev[i] = cur[i]
                 cur[i] = all[i]
                 changed[i] = now
             }
         }
-        hasSmall = small != null
         colon = colonOn
         invalidate()
     }
 
+    private val gap = 26f
+    private val neonSpace = 110f
+    private var stacked = true
     private var s = 1f
     private var x0 = 0f
     private var y0 = 0f
 
     private fun layout() {
-        val gap = 14f
-        val bigW = 4 * back.width + neonBack.width + 4 * gap
-        val bigH = back.height.toFloat()
-        val smallH = if (hasSmall) back.height * 0.52f + 20f else 0f
-        s = min(width / (bigW + 20f), height / (bigH + smallH))
-        x0 = (width - bigW * s) / 2
-        y0 = (height - (bigH + smallH) * s) / 2
+        val tw = back.width.toFloat()
+        val th = back.height.toFloat()
+        val stackW = 2 * tw + gap
+        val stackH = 2 * th + neonSpace
+        val rowW = 4 * tw + 2 * gap + neonSpace
+        val sStack = min(width / (stackW + 30f), height / stackH)
+        val sRow = min(width / (rowW + 30f), height / th)
+        stacked = sStack >= sRow
+        s = if (stacked) sStack else sRow
+        val w = (if (stacked) stackW else rowW) * s
+        val h = (if (stacked) stackH else th) * s
+        x0 = (width - w) / 2
+        y0 = (height - h) / 2
     }
 
-    private fun tubeX(i: Int): Float {
-        val gap = 14f
-        val extra = if (i >= 2) neonBack.width + gap else 0f
-        return x0 + (i * (back.width + gap) + extra) * s
+    private fun tubePos(i: Int): Pair<Float, Float> {
+        val tw = back.width.toFloat()
+        val th = back.height.toFloat()
+        return if (stacked) {
+            (x0 + (i % 2) * (tw + gap) * s) to (y0 + (i / 2) * (th + neonSpace) * s)
+        } else {
+            val off = i * tw + (if (i >= 1) gap else 0f) + (if (i >= 2) neonSpace else 0f) + (if (i >= 3) gap else 0f)
+            (x0 + off * s) to y0
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
         layout()
         val now = SystemClock.uptimeMillis()
         var animating = false
-        for (i in 0 until 4) animating = drawTube(canvas, tubeX(i), y0, s, i, now) || animating
-        // neon colon
-        val nx = tubeX(2) - (neonBack.width + 14f) * s
-        dst.set(nx, y0, nx + neonBack.width * s, y0 + neonBack.height * s)
+        for (i in 0 until 4) {
+            val (x, y) = tubePos(i)
+            animating = drawTube(canvas, x, y, i, now) || animating
+        }
+        // neon colon: standing between the pairs, or lying between the rows
+        canvas.save()
+        val nw = neonBack.width * s
+        val nh = neonBack.height * s
+        if (stacked) {
+            val cx = width / 2f
+            val cy = y0 + (back.height + neonSpace / 2) * s
+            canvas.rotate(90f, cx, cy)
+            dst.set(cx - nw / 2, cy - nh / 2, cx + nw / 2, cy + nh / 2)
+        } else {
+            val (x2, _) = tubePos(2)
+            val cx = x2 - neonSpace * s / 2
+            val cy = y0 + back.height * s * 0.52f
+            dst.set(cx - nw / 2, cy - nh / 2, cx + nw / 2, cy + nh / 2)
+        }
         canvas.drawBitmap(neonBack, null, dst, bmp)
         if (colon) { add.alpha = 255; canvas.drawBitmap(neonGlow, null, dst, add) }
-        if (hasSmall) {
-            val ss = s * 0.52f
-            val sw = back.width * ss
-            val sy = y0 + (back.height + 20f) * s
-            val cx = width / 2f
-            for (k in 0..1) {
-                val sx = cx - sw - 6f * s + k * (sw + 12f * s)
-                animating = drawTube(canvas, sx, sy, ss, 4 + k, now) || animating
-            }
-        }
+        canvas.restore()
         if (animating) postInvalidateOnAnimation()
     }
 
-    private fun drawTube(canvas: Canvas, x: Float, y: Float, sc: Float, i: Int, now: Long): Boolean {
-        dst.set(x, y, x + back.width * sc, y + back.height * sc)
+    private fun drawTube(canvas: Canvas, x: Float, y: Float, i: Int, now: Long): Boolean {
+        dst.set(x, y, x + back.width * s, y + back.height * s)
         canvas.drawBitmap(back, null, dst, bmp)
-        val f = ((now - changed[i]) / 160f).coerceIn(0f, 1f)
+        val f = ((now - changed[i]) / 170f).coerceIn(0f, 1f)
         val p = prev[i]
         if (f < 1f && p in '0'..'9') {
             add.alpha = ((1f - f) * 255).toInt()
@@ -135,7 +155,7 @@ class NixieDisplay(c: Context) : View(c) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 layout()
-                dragPair = if (e.x < tubeX(2) - 7f * s) 0 else 1
+                dragPair = if (stacked) (if (e.y < height / 2f) 0 else 1) else (if (e.x < width / 2f) 0 else 1)
                 lastY = e.y
                 acc = 0f
                 parent?.requestDisallowInterceptTouchEvent(true)
@@ -143,7 +163,7 @@ class NixieDisplay(c: Context) : View(c) {
             MotionEvent.ACTION_MOVE -> {
                 acc += lastY - e.y
                 lastY = e.y
-                val step = context.dp(18f)
+                val step = context.dp(16f)
                 while (abs(acc) >= step) {
                     val dir = if (acc > 0) 1 else -1
                     acc -= dir * step
@@ -160,24 +180,26 @@ class NixieDisplay(c: Context) : View(c) {
     override fun performClick(): Boolean { super.performClick(); return true }
 }
 
-/** Black chicken-head selector knob with etched positions around it. */
+/**
+ * Black chicken-head selector knob on a chrome skirt. The positions are etched in a column
+ * to its left, so the labels never collide; turn it (or tap a label) to switch modes.
+ */
 class SelectorKnob(c: Context, private val labels: List<String>, initial: Int, private val onSelect: (Int) -> Unit) : View(c) {
     private val knob = Look.bmp(c, R.drawable.knob)
     private val bmp = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Look.brand(c); textAlign = Paint.Align.CENTER }
-    private val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Look.LABEL; strokeWidth = c.dp(2f) }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Look.legend(c); textAlign = Paint.Align.RIGHT; letterSpacing = 0.08f }
+    private val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Look.LABEL; strokeWidth = c.dp(2f); strokeCap = Paint.Cap.ROUND }
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dst = RectF()
     private var index = initial
     private var angle = angleFor(initial)
 
-    private fun angleFor(i: Int): Float {
-        val span = 135f
-        return -span / 2 + span * i / (labels.size - 1)
-    }
+    /** Pointer angle, clockwise from straight up: from upper-left to lower-left. */
+    private fun angleFor(i: Int): Float = -45f - 95f * i / (labels.size - 1)
 
-    private fun cx() = width / 2f
-    private fun cy() = height * 0.64f
-    private fun r() = min(width * 0.16f, height * 0.33f)
+    private fun r() = min(height * 0.30f, width * 0.24f)
+    private fun cx() = width - r() * 1.45f
+    private fun cy() = height / 2f
 
     fun select(i: Int, notify: Boolean = true) {
         if (i == index) return
@@ -185,8 +207,8 @@ class SelectorKnob(c: Context, private val labels: List<String>, initial: Int, p
         Sfx.click(context)
         performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         ValueAnimator.ofFloat(angle, angleFor(i)).apply {
-            duration = 260
-            interpolator = OvershootInterpolator(1.6f)
+            duration = 280
+            interpolator = OvershootInterpolator(1.4f)
             addUpdateListener { angle = it.animatedValue as Float; invalidate() }
             start()
         }
@@ -198,18 +220,20 @@ class SelectorKnob(c: Context, private val labels: List<String>, initial: Int, p
         val cx = cx()
         val cy = cy()
         for ((i, l) in labels.withIndex()) {
-            val a = Math.toRadians((angleFor(i) - 90f).toDouble())
-            val tx = cx + (r * 1.12f) * cos(a).toFloat()
-            val ty = cy + (r * 1.12f) * sin(a).toFloat()
-            val ux = cx + (r * 1.28f) * cos(a).toFloat()
-            val uy = cy + (r * 1.28f) * sin(a).toFloat()
-            canvas.drawLine(tx, ty, ux, uy, tick)
-            text.fit(l, width * 0.24f, context.dp(12f))
-            val lx = cx + (r * 1.62f) * cos(a).toFloat()
-            val ly = cy + (r * 1.55f) * sin(a).toFloat() + text.textSize * 0.35f
-            canvas.etched(l, lx, ly, text, if (i == index) Look.GLOW else Look.LABEL)
+            val a = Math.toRadians(angleFor(i).toDouble())
+            val sx = sin(a).toFloat()
+            val cy0 = -cos(a).toFloat()
+            canvas.drawLine(cx + sx * r * 1.22f, cy + cy0 * r * 1.22f, cx + sx * r * 1.38f, cy + cy0 * r * 1.38f, tick)
+            val on = i == index
+            dot.color = if (on) Look.GLOW else Color.rgb(60, 40, 30)
+            if (on) dot.setShadowLayer(context.dp(5f), 0f, 0f, Look.GLOW) else dot.clearShadowLayer()
+            val lx = cx + sx * r * 1.55f
+            val ly = cy + cy0 * r * 1.55f
+            canvas.drawCircle(lx, ly, context.dp(3.2f), dot)
+            text.fit(l, lx - context.dp(14f), context.dp(14f))
+            canvas.etched(l, lx - context.dp(9f), ly + text.textSize * 0.36f, text, if (on) Look.GLOW else Look.LABEL)
         }
-        val ks = r * 2f / knob.width * 1.25f
+        val ks = r * 2.5f / knob.width
         canvas.save()
         canvas.rotate(angle, cx, cy)
         dst.set(cx - knob.width * ks / 2, cy - knob.height * ks / 2, cx + knob.width * ks / 2, cy + knob.height * ks / 2)
@@ -221,8 +245,7 @@ class SelectorKnob(c: Context, private val labels: List<String>, initial: Int, p
         if (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_MOVE) {
             parent?.requestDisallowInterceptTouchEvent(true)
             val deg = Math.toDegrees(atan2((e.x - cx()).toDouble(), (cy() - e.y).toDouble())).toFloat()
-            val span = 135f
-            val i = (((deg + span / 2) / span) * (labels.size - 1)).roundToInt().coerceIn(0, labels.size - 1)
+            val i = labels.indices.minByOrNull { abs(angleFor(it) - deg) } ?: index
             select(i)
         }
         if (e.actionMasked == MotionEvent.ACTION_UP) performClick()

@@ -36,6 +36,8 @@ class MainActivity : Activity() {
     private lateinit var tubes: NixieDisplay
     private lateinit var subline: EtchLine
     private lateinit var content: FrameLayout
+    private lateinit var extra: FrameLayout
+    private lateinit var setupBox: FrameLayout
     private lateinit var knob: SelectorKnob
     private var mode = CLOCK
     private val handler = Handler(Looper.getMainLooper())
@@ -59,27 +61,32 @@ class MainActivity : Activity() {
         root = BlackSteel(this)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dpi(16), dpi(30), dpi(16), dpi(14))
+            setPadding(dpi(14), dpi(22), dpi(14), dpi(12))
         }
         root.addView(col, FrameLayout.LayoutParams(-1, -1))
 
-        col.addView(EtchLine(this, 15f).apply { text = "RETRO CHRONOMETER" }, LinearLayout.LayoutParams(-1, dpi(26)))
-        col.addView(EtchLine(this, 9f, dim = true).apply { text = "MODEL NX-4  ·  NIXIE INSTRUMENT" }, LinearLayout.LayoutParams(-1, dpi(18)))
+        col.addView(EtchLine(this, 11f, dim = true).apply { text = "RETRO CHRONOMETER  \u00B7  NX-4" }, LinearLayout.LayoutParams(-1, dpi(22)))
 
         val well = WellFrame(this)
         tubes = NixieDisplay(this)
-        well.addView(tubes, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dpi(8), dpi(10), dpi(8), dpi(10)) })
-        val wellH = (resources.displayMetrics.widthPixels * 0.62f).toInt()
-        col.addView(well, LinearLayout.LayoutParams(-1, wellH).apply { topMargin = dpi(10) })
+        well.addView(tubes, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dpi(6), dpi(10), dpi(6), dpi(10)) })
+        col.addView(well, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dpi(6) })
 
-        subline = EtchLine(this, 12f)
+        subline = EtchLine(this, 13f)
         col.addView(subline, LinearLayout.LayoutParams(-1, dpi(30)).apply { topMargin = dpi(4) })
 
-        knob = SelectorKnob(this, listOf("CLOCK", "ALARMS", "TIMER", "STOPWATCH"), mode) { show(it) }
-        col.addView(knob, LinearLayout.LayoutParams(-1, dpi(128)))
+        extra = FrameLayout(this)
+        col.addView(extra, LinearLayout.LayoutParams(-1, 0, 0f))
 
+        setupBox = FrameLayout(this)
+        col.addView(setupBox, LinearLayout.LayoutParams(-1, -2))
+
+        val deck = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        knob = SelectorKnob(this, listOf("CLOCK", "ALARMS", "TIMER", "STOPWATCH"), mode) { show(it) }
+        deck.addView(knob, LinearLayout.LayoutParams(0, dpi(156), 1f))
         content = FrameLayout(this)
-        col.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+        deck.addView(content, LinearLayout.LayoutParams(0, dpi(156), 1f).apply { leftMargin = dpi(8) })
+        col.addView(deck, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(4) })
         setContentView(root)
 
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -111,6 +118,7 @@ class MainActivity : Activity() {
         mode = m
         knob.select(m, notify = false)
         content.removeAllViews()
+        extra.removeAllViews()
         runToggle = null
         laps = null
         tubes.onDrag = null
@@ -121,16 +129,24 @@ class MainActivity : Activity() {
             else -> stopwatchPane()
         }
         content.addView(v, FrameLayout.LayoutParams(-1, -1))
+        setExtraWeight(if (extra.childCount > 0) 0.85f else 0f)
+        setupBox.removeAllViews()
+        setupButton()?.let { setupBox.addView(it, FrameLayout.LayoutParams(-1, dpi(42)).apply { topMargin = dpi(4) }) }
         updateDisplay()
+    }
+
+    private fun setExtraWeight(w: Float) {
+        val lp = extra.layoutParams as LinearLayout.LayoutParams
+        if (lp.weight != w) { lp.weight = w; lp.topMargin = if (w > 0) dpi(6) else 0; extra.layoutParams = lp }
     }
 
     private fun updateDisplay() {
         val cal = Calendar.getInstance()
         when (mode) {
             CLOCK -> {
-                tubes.show(hhmm(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE)), cal.get(Calendar.MILLISECOND) < 500,
-                    "%02d".format(cal.get(Calendar.SECOND)))
-                subline.text = SimpleDateFormat("EEEE  d MMMM yyyy", Locale.US).format(Date()).uppercase()
+                tubes.show(hhmm(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE)), cal.get(Calendar.MILLISECOND) < 500)
+                subline.text = SimpleDateFormat("EEE  d MMM yyyy", Locale.US).format(Date()).uppercase() +
+                    "   \u00B7   :%02d".format(cal.get(Calendar.SECOND))
             }
             ALARMS -> {
                 val next = Alarms.next(this)
@@ -160,8 +176,9 @@ class MainActivity : Activity() {
                 val cs = (t / 10) % 100
                 val sec = (t / 1000) % 60
                 val min = (t / 60_000) % 100
-                tubes.show("%02d%02d".format(min, sec), true, "%02d".format(cs))
-                subline.text = if (Stopwatch.running) "RUNNING" else if (t > 0) "STOPPED" else "READY"
+                tubes.show("%02d%02d".format(min, sec), true)
+                subline.text = "%02d:%02d.%02d".format(min, sec, cs) + "   \u00B7   " +
+                    (if (Stopwatch.running) "RUNNING" else if (t > 0) "STOPPED" else "READY")
             }
         }
     }
@@ -175,64 +192,57 @@ class MainActivity : Activity() {
     // ---------------- clock ----------------
 
     private fun clockPane(): View {
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        setupWarnings(col)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         row.addView(ToggleView(this, "24 HOUR", Alarms.use24h(this)) { Alarms.set24h(this, it); updateDisplay() },
-            LinearLayout.LayoutParams(dpi(96), dpi(120)))
+            LinearLayout.LayoutParams(0, dpi(140), 1f))
         val next = Alarms.next(this)
-        val lampBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        lampBox.addView(ProgressLamps(this, 1).apply { lit = if (next != null) 1 else 0 }, LinearLayout.LayoutParams(dpi(96), dpi(56)))
-        lampBox.addView(EtchLine(this, 9f).apply { text = if (next != null) "ALARM ARMED" else "NO ALARM" }, LinearLayout.LayoutParams(dpi(110), dpi(20)))
-        row.addView(lampBox, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dpi(30) })
-        col.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(6) })
-        return col
+        val lampBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        lampBox.addView(ProgressLamps(this, 1).apply { lit = if (next != null) 1 else 0 }, LinearLayout.LayoutParams(-1, dpi(50)))
+        lampBox.addView(EtchLine(this, 9f).apply { text = if (next != null) "ALARM ON" else "NO ALARM" }, LinearLayout.LayoutParams(-1, dpi(20)))
+        row.addView(lampBox, LinearLayout.LayoutParams(0, -2, 1f))
+        return row
     }
 
-    private fun setupWarnings(col: LinearLayout) {
-        val fixes = mutableListOf<Pair<String, () -> Unit>>()
+    /** One small button that walks through whatever setup is still missing. */
+    private fun setupButton(): View? {
+        val fixes = mutableListOf<() -> Unit>()
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            fixes.add("ALLOW NOTIFICATIONS" to {
-                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-            })
+            fixes.add { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) }
         }
         if (Build.VERSION.SDK_INT >= 34 && getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == false) {
-            fixes.add("ALLOW FULL-SCREEN ALARMS" to {
-                startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
-            })
+            fixes.add { startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName"))) }
         }
         if (getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == false) {
-            fixes.add("LET ALARMS RUN IN BACKGROUND" to {
+            fixes.add {
                 try {
                     startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
                 } catch (e: Exception) {
                     startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                 }
-            })
+            }
         }
-        for ((label, action) in fixes) {
-            col.addView(SteelButton(this, "⚠  $label", accent = true) { action() }, LinearLayout.LayoutParams(-1, dpi(46)).apply { bottomMargin = dpi(6) })
-        }
+        if (fixes.isEmpty()) return null
+        return SteelButton(this, "\u26A0  FINISH ALARM SETUP  (${fixes.size} LEFT)", accent = true) { fixes.first()() }
     }
 
     // ---------------- alarms ----------------
 
     private fun alarmsPane(): View {
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(col)
-        setupWarnings(col)
-        for (a in Alarms.all(this)) {
-            col.addView(AlarmRow(this, a), LinearLayout.LayoutParams(-1, dpi(84)).apply { bottomMargin = dpi(8) })
-        }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(list)
+        val all = Alarms.all(this)
+        for (a in all) list.addView(AlarmRow(this, a), LinearLayout.LayoutParams(-1, dpi(80)).apply { bottomMargin = dpi(8) })
+        if (all.isNotEmpty()) extra.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
         col.addView(SteelButton(this, "+  ADD ALARM", accent = true) {
-            openEditor(Alarm(Alarms.newId(this)).also {
-                val c = Calendar.getInstance()
-                it.hour = 7; it.minute = 0
-                if (c.get(Calendar.HOUR_OF_DAY) < 7) it.days = 0b0011111
-            }, isNew = true)
-        }, LinearLayout.LayoutParams(-1, dpi(54)).apply { topMargin = dpi(4) })
-        return scroll
+            openEditor(Alarm(Alarms.newId(this)), isNew = true)
+        }, LinearLayout.LayoutParams(-1, dpi(52)))
+        col.addView(EtchLine(this, 9f, dim = true).apply {
+            text = if (all.isEmpty()) "NO ALARMS YET" else "TAP TO EDIT  \u00B7  HOLD TO DELETE"
+        }, LinearLayout.LayoutParams(-1, dpi(24)).apply { topMargin = dpi(6) })
+        return col
     }
 
     private fun daysText(d: Int): String = when (d) {
@@ -383,7 +393,6 @@ class MainActivity : Activity() {
     // ---------------- timer ----------------
 
     private fun timerPane(): View {
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         tubes.onDrag = { pair, step ->
             if (Alarms.timerEnd(this) == 0L) {
                 val cur = (Alarms.timerLeft(this).takeIf { it > 0 } ?: Alarms.timerSet(this)) / 1000
@@ -394,49 +403,53 @@ class MainActivity : Activity() {
                 updateDisplay()
             }
         }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (m in listOf(1, 5, 10, 25)) {
-            presets.addView(SteelButton(this, "$m MIN") {
+            presets.addView(SteelButton(this, "$m\u2032") {
                 Alarms.pauseTimer(this)
                 Alarms.setTimerLength(this, m * 60_000L)
                 updateDisplay()
-            }, LinearLayout.LayoutParams(0, dpi(48), 1f).apply { setMargins(dpi(3), 0, dpi(3), 0) })
+            }, LinearLayout.LayoutParams(0, dpi(40), 1f).apply { setMargins(dpi(2), 0, dpi(2), 0) })
         }
-        col.addView(presets, LinearLayout.LayoutParams(-1, -2))
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        col.addView(presets)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val run = ToggleView(this, "RUN", Alarms.timerEnd(this) > 0) { on ->
             if (on) Alarms.startTimer(this) else Alarms.pauseTimer(this)
             updateDisplay()
         }
         runToggle = run
-        row.addView(run, LinearLayout.LayoutParams(dpi(96), dpi(124)))
-        row.addView(SteelButton(this, "RESET") { Alarms.resetTimer(this); updateDisplay() },
-            LinearLayout.LayoutParams(dpi(130), dpi(52)).apply { leftMargin = dpi(24) })
-        col.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(8) })
+        row.addView(run, LinearLayout.LayoutParams(0, dpi(110), 1f))
+        row.addView(SteelButton(this, "RESET") { Alarms.resetTimer(this); updateDisplay() }, LinearLayout.LayoutParams(0, dpi(46), 1f))
+        col.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(4) })
         return col
     }
 
     // ---------------- stopwatch ----------------
 
     private fun stopwatchPane(): View {
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         row.addView(ToggleView(this, "RUN", Stopwatch.running) { on ->
             if (on) Stopwatch.start() else Stopwatch.stop()
             handler.removeCallbacks(tick); handler.post(tick)
-        }, LinearLayout.LayoutParams(dpi(90), dpi(118)))
-        row.addView(SteelButton(this, "LAP") {
-            if (Stopwatch.running) { Stopwatch.lap(); fillLaps() }
-        }, LinearLayout.LayoutParams(0, dpi(52), 1f).apply { setMargins(dpi(10), 0, dpi(4), 0) })
-        row.addView(SteelButton(this, "RESET") {
-            if (!Stopwatch.running) { Stopwatch.reset(); fillLaps(); updateDisplay() }
-        }, LinearLayout.LayoutParams(0, dpi(52), 1f).apply { leftMargin = dpi(4) })
-        col.addView(row, LinearLayout.LayoutParams(-1, -2))
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        laps = list
-        col.addView(ScrollView(this).apply { addView(list); isVerticalScrollBarEnabled = false }, LinearLayout.LayoutParams(-1, 0, 1f))
-        fillLaps()
-        return col
+        }, LinearLayout.LayoutParams(0, dpi(140), 1f))
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        buttons.addView(SteelButton(this, "LAP") {
+            if (Stopwatch.running) { Stopwatch.lap(); show(STOPWATCH) }
+        }, LinearLayout.LayoutParams(-1, dpi(48)))
+        buttons.addView(SteelButton(this, "RESET") {
+            if (!Stopwatch.running) { Stopwatch.reset(); show(STOPWATCH) }
+        }, LinearLayout.LayoutParams(-1, dpi(48)).apply { topMargin = dpi(10) })
+        row.addView(buttons, LinearLayout.LayoutParams(0, -2, 1.1f))
+        if (Stopwatch.laps.isNotEmpty()) {
+            val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            laps = list
+            val scroll = ScrollView(this).apply { addView(list); isVerticalScrollBarEnabled = false }
+            extra.addView(WellFrame(this).apply { addView(scroll, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dpi(6), dpi(6), dpi(6), dpi(6)) }) },
+                FrameLayout.LayoutParams(-1, -1))
+            fillLaps()
+        }
+        return row
     }
 
     private fun fillLaps() {
