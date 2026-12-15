@@ -14,3 +14,10 @@ Fonts: Limelight and Special Elite (SIL Open Font License).
 
 Each push builds `RetroPhone.apk` under **Releases → latest**.
 To go back to the normal Phone app: Settings → Apps → Default apps → Phone app.
+
+# Retro Calc
+
+A separate app in `calc/`: a mid-70s pocket calculator with a brushed-silver body, soft black rubber keys and a red bubble-LED display.
+
+- **Paper tape** prints out of the top. Tap any printed line to change it and everything after it recalculates. Drag the tape up (or press TEAR) to tear it off: it's saved under **TAPES** and you can share it.
+- **SIMPLE / FULL** switch. Full mode adds **VAT+ / VAT−** (15%, SAR), **−%** discounts that chain and print what you saved, **+%** tips, and **SPLIT** between people.
