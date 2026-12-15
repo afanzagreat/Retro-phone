@@ -328,7 +328,7 @@ class ModeSwitch(c: Context, initial: Boolean, private val onChange: (Boolean) -
         val th = h * 0.36f
         val tx = (w - tw) / 2
         val ty = h * 0.18f
-        label.textSize = h * 0.22f
+        label.fit("SIMPLE", tx - context.dp(10f), h * 0.22f)
         canvas.engraved("SIMPLE", tx / 2, ty + th * 0.8f, label, context.dp(0.6f))
         canvas.engraved("FULL", w - tx / 2, ty + th * 0.8f, label, context.dp(0.6f))
         r.set(tx, ty, tx + tw, ty + th)
@@ -343,8 +343,9 @@ class ModeSwitch(c: Context, initial: Boolean, private val onChange: (Boolean) -
             val x = r.left + r.width() * k / 4f
             canvas.drawLine(x, r.top + th * 0.25f, x, r.bottom - th * 0.25f, ridge)
         }
-        label.textSize = h * 0.16f
-        canvas.engraved(if (full) "VAT · % · SPLIT · TAPES" else "EVERYDAY SUMS", w / 2, h * 0.92f, label, context.dp(0.5f))
+        val sub = if (full) "VAT \u00b7 % \u00b7 SPLIT \u00b7 TAPES" else "EVERYDAY SUMS"
+        label.fit(sub, w - context.dp(4f), h * 0.16f)
+        canvas.engraved(sub, w / 2, h * 0.92f, label, context.dp(0.5f))
     }
 }
 
@@ -492,7 +493,7 @@ class TapeView(c: Context) : View(c) {
         anim?.cancel()
         Sfx.tear(context)
         anim = ValueAnimator.ofFloat(0f, height.toFloat() * 1.6f).apply {
-            duration = 420
+            duration = 190
             interpolator = AccelerateInterpolator(1.4f)
             addUpdateListener { flyAway = it.animatedValue as Float; invalidate() }
             addListener(object : android.animation.AnimatorListenerAdapter() {
@@ -571,4 +572,21 @@ class TapeView(c: Context) : View(c) {
         }
         return null
     }
+}
+
+
+/** Tiled paper that takes whatever size the view is. */
+class PaperBg(c: Context, private val radius: Float = 0f) : android.graphics.drawable.Drawable() {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = BitmapShader(Look.bmp(c, R.drawable.paper), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+    }
+    private val r = RectF()
+    override fun draw(canvas: Canvas) {
+        r.set(bounds)
+        canvas.drawRoundRect(r, radius, radius, p)
+    }
+    override fun setAlpha(alpha: Int) { p.alpha = alpha }
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) { p.colorFilter = colorFilter }
+    @Deprecated("Required override")
+    override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
 }

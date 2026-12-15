@@ -62,7 +62,16 @@ object Store {
         return t
     }
 
-    data class Saved(val time: Long, val text: String)
+    data class Saved(val time: Long, val text: String) {
+        /** Just the results: "=", "EACH", "WITH VAT"... lines. */
+        val totals: List<Pair<String, String>>
+            get() = text.lines().mapNotNull { line ->
+                val label = line.take(12).trim()
+                if (label in TOTAL_LABELS) label to line.drop(12).trim() else null
+            }
+    }
+
+    private val TOTAL_LABELS = setOf("=", "EACH", "WITH VAT", "BEFORE VAT")
 
     fun history(c: Context): List<Saved> {
         val raw = p(c).getString("history", null) ?: return emptyList()

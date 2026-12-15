@@ -9,7 +9,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
-import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -135,7 +134,7 @@ class MainActivity : Activity() {
             "+%" -> calc.op(Op.PCT_ADD)
             "−%" -> calc.op(Op.PCT_SUB)
             "SPLIT" -> calc.op(Op.SPLIT)
-            "TEAR" -> if (tapeView.rows.isNotEmpty()) tapeView.tear() else showNote("Nothing printed yet.", null)
+            "TEAR" -> if (tapeView.rows.isNotEmpty()) tapeView.tear() else showNote("NOTHING PRINTED YET")
             "TAPES" -> showTapes()
             else -> calc.digit(k)
         }
@@ -153,20 +152,19 @@ class MainActivity : Activity() {
         if (row.kind != Row.Kind.LINE) return
         calc.startEdit(row.session, row.line)
         refresh()
-        showNote("Type the new number, then = (C cancels)", null)
+        showNote("TYPE NEW NUMBER, THEN =", 2200L)
     }
 
     // ---------------- tearing off & old tapes ----------------
 
     private fun torn() {
-        val text = tape.asText()
-        Store.addHistory(this, text)
+        Store.addHistory(this, tape.asText())
         tape.clearAll()
         bindCalc(Calc(tape))
         Store.save(this, tape)
         tapeView.setRows(emptyList(), printed = false)
         refresh()
-        showNote("Saved to TAPES.", "SHARE" to { share(text) })
+        showNote("SAVED TO TAPES")
     }
 
     private fun share(text: String) {
@@ -174,73 +172,94 @@ class MainActivity : Activity() {
         startActivity(Intent.createChooser(send, "Share tape"))
     }
 
-    private fun paperSlip(): BitmapDrawable = BitmapDrawable(resources, Look.bmp(this, R.drawable.paper)).apply {
-        setTileModeXY(Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
-    }
-
-    private fun showNote(msg: String, action: Pair<String, () -> Unit>?) {
+    /** A small glowing LED tag that drops in and is gone again in a moment. */
+    private fun showNote(msg: String, ms: Long = 1300L) {
         note?.let { root.removeView(it) }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = paperSlip()
-            elevation = dp(8f)
-            setPadding(dpi(16), dpi(12), dpi(12), dpi(12))
+        val tag = TextView(this).apply {
+            text = "\u25CF  $msg"
+            textSize = 13f
+            typeface = Look.dot(this@MainActivity)
+            setTextColor(Look.LED_ON)
+            setShadowLayer(dp(5f), 0f, 0f, Color.argb(220, 255, 40, 10))
+            letterSpacing = 0.08f
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.rgb(20, 21, 24))
+                cornerRadius = dp(20f)
+                setStroke(dpi(1), Color.rgb(60, 62, 68))
+            }
+            elevation = dp(10f)
+            setPadding(dpi(18), dpi(9), dpi(18), dpi(9))
         }
-        box.addView(dot(msg, 14f, Look.INK), LinearLayout.LayoutParams(0, -2, 1f))
-        if (action != null) {
-            box.addView(dot("[${action.first}]", 15f, Look.RED_INK).apply {
-                setPadding(dpi(12), dpi(4), dpi(4), dpi(4))
-                setOnClickListener { action.second(); hideNote() }
-            })
-        }
-        note = box
-        root.addView(box, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins(dpi(24), dpi(16), dpi(24), 0) })
-        box.translationY = -dp(80f)
-        box.animate().translationY(0f).setDuration(220).start()
+        note = tag
+        root.addView(tag, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dpi(18) })
+        tag.translationY = -dp(60f)
+        tag.animate().translationY(0f).setDuration(120).start()
         handler.removeCallbacksAndMessages(NOTE)
-        handler.postAtTime({ hideNote() }, NOTE, android.os.SystemClock.uptimeMillis() + 4500)
+        handler.postAtTime({ hideNote() }, NOTE, android.os.SystemClock.uptimeMillis() + ms)
     }
 
     private fun hideNote() {
         val n = note ?: return
         note = null
-        n.animate().translationY(-dp(90f)).setDuration(200).withEndAction { root.removeView(n) }.start()
+        n.animate().translationY(-dp(70f)).alpha(0f).setDuration(120).withEndAction { root.removeView(n) }.start()
     }
 
-    private fun showTapes() {
+    private fun overlayShell(): Pair<FrameLayout, LinearLayout> {
         overlay?.let { root.removeView(it) }
         val scrim = FrameLayout(this).apply {
-            setBackgroundColor(Color.argb(225, 10, 10, 12))
+            setBackgroundColor(Color.argb(235, 12, 12, 14))
             isClickable = true
         }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dpi(24), dpi(24), dpi(24), dpi(24))
+            setPadding(dpi(22), dpi(22), dpi(22), dpi(22))
         }
-        val title = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        title.addView(dot("TORN-OFF TAPES", 20f, Color.rgb(230, 230, 235)), LinearLayout.LayoutParams(0, -2, 1f))
-        title.addView(dot("[CLOSE]", 16f, Color.rgb(255, 104, 72)).apply {
-            setPadding(dpi(10), dpi(8), dpi(4), dpi(8))
-            setOnClickListener { closeTapes() }
+        scrim.addView(col, FrameLayout.LayoutParams(-1, -1))
+        overlay = scrim
+        root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
+        return scrim to col
+    }
+
+    private fun bar(title: String, left: Pair<String, () -> Unit>, right: Pair<String, () -> Unit>?): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dpi(14))
+        }
+        row.addView(dot("[${left.first}]", 15f, Color.rgb(170, 170, 178)).apply {
+            setPadding(0, dpi(8), dpi(12), dpi(8)); setOnClickListener { left.second() }
         })
-        col.addView(title)
-        col.addView(dot("tap a tape to share it · hold to throw it away", 12f, Color.rgb(150, 150, 158)).apply {
-            setPadding(0, dpi(4), 0, dpi(12))
-        })
+        row.addView(dot(title, 18f, Color.rgb(235, 235, 240)).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (right != null) {
+            row.addView(dot("[${right.first}]", 15f, Look.LED_ON).apply {
+                setPadding(dpi(12), dpi(8), 0, dpi(8)); setOnClickListener { right.second() }
+            })
+        } else {
+            row.addView(View(this), LinearLayout.LayoutParams(dpi(60), 1))
+        }
+        return row
+    }
+
+    /** Old tapes: one slip each, showing only the date and the answers. */
+    private fun showTapes() {
+        val (scrim, col) = overlayShell()
+        col.addView(bar("TAPES", "CLOSE" to { closeTapes() }, null))
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val saved = Store.history(this)
         if (saved.isEmpty()) {
-            list.addView(dot("No tapes yet.\n\nWhen a sum is done, drag the tape up (or press TEAR) to tear it off. It lands here.", 15f, Color.rgb(200, 200, 206)))
+            list.addView(dot("No tapes yet.\n\nWhen a sum is done, drag the tape up or press TEAR.", 15f, Color.rgb(190, 190, 198)).apply {
+                gravity = Gravity.CENTER; setPadding(0, dpi(60), 0, 0)
+            })
         }
-        val df = SimpleDateFormat("EEE dd MMM yyyy  HH:mm", Locale.US)
+        val day = SimpleDateFormat("dd MMM", Locale.US)
+        val time = SimpleDateFormat("HH:mm", Locale.US)
         for (s in saved) {
-            val slip = dot(df.format(Date(s.time)).uppercase() + "\n\n" + s.text.lines().drop(2).joinToString("\n").trim(), 13f, Look.INK).apply {
-                background = paperSlip()
-                typeface = Look.dot(this@MainActivity)
-                setPadding(dpi(16), dpi(14), dpi(16), dpi(16))
-                rotation = if (saved.indexOf(s) % 2 == 0) -0.8f else 0.6f
-                setOnClickListener { share(s.text) }
+            val slip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = PaperBg(this@MainActivity, dp(4f))
+                setPadding(dpi(16), dpi(12), dpi(16), dpi(12))
+                setOnClickListener { showTape(s) }
                 setOnLongClickListener {
                     AlertDialog.Builder(this@MainActivity)
                         .setMessage("Throw this tape away?")
@@ -250,21 +269,48 @@ class MainActivity : Activity() {
                     true
                 }
             }
-            list.addView(slip, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dpi(4), dpi(8), dpi(4), dpi(10)) })
+            val date = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            date.addView(dot(day.format(Date(s.time)).uppercase(), 14f, Look.INK))
+            date.addView(dot(time.format(Date(s.time)), 12f, Color.rgb(120, 112, 100)))
+            slip.addView(date, LinearLayout.LayoutParams(dpi(78), -2))
+            val totals = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
+            val t = s.totals
+            if (t.isEmpty()) totals.addView(dot("\u2014", 18f, Look.INK))
+            t.takeLast(3).forEach { (label, amount) ->
+                val line = if (label == "=") amount else "$label  $amount"
+                totals.addView(dot(line, if (t.size == 1) 21f else 17f, if (amount.startsWith("-")) Look.RED_INK else Look.INK).apply {
+                    gravity = Gravity.END; setSingleLine()
+                })
+            }
+            if (t.size > 3) totals.addView(dot("+${t.size - 3} earlier", 11f, Color.rgb(120, 112, 100)).apply { gravity = Gravity.END })
+            slip.addView(totals, LinearLayout.LayoutParams(0, -2, 1f))
+            list.addView(slip, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dpi(10) })
         }
-        val scroll = ScrollView(this).apply { addView(list) }
-        col.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        scrim.addView(col, FrameLayout.LayoutParams(-1, -1))
-        overlay = scrim
+        col.addView(ScrollView(this).apply { addView(list); isVerticalScrollBarEnabled = false }, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(dot("tap to open \u00b7 hold to throw away", 12f, Color.rgb(120, 120, 128)).apply {
+            gravity = Gravity.CENTER; setPadding(0, dpi(10), 0, 0)
+        }, LinearLayout.LayoutParams(-1, -2))
         scrim.alpha = 0f
-        root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
-        scrim.animate().alpha(1f).setDuration(180).start()
+        scrim.animate().alpha(1f).setDuration(140).start()
+    }
+
+    /** One whole tape, with the only share button. */
+    private fun showTape(s: Store.Saved) {
+        val (_, col) = overlayShell()
+        col.addView(bar(SimpleDateFormat("dd MMM  HH:mm", Locale.US).format(Date(s.time)).uppercase(),
+            "BACK" to { showTapes() }, "SHARE" to { share(s.text) }))
+        val body = s.text.lines().drop(2).joinToString("\n").trim()
+        val slip = dot(body, 14f, Look.INK).apply {
+            background = PaperBg(this@MainActivity, dp(4f))
+            setPadding(dpi(18), dpi(16), dpi(18), dpi(18))
+        }
+        col.addView(ScrollView(this).apply { addView(slip); isVerticalScrollBarEnabled = false }, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun closeTapes() {
         val o = overlay ?: return
         overlay = null
-        o.animate().alpha(0f).setDuration(160).withEndAction { root.removeView(o) }.start()
+        o.animate().alpha(0f).setDuration(120).withEndAction { root.removeView(o) }.start()
     }
 
     @Deprecated("Back closes the tapes first")
