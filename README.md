@@ -1,27 +1,16 @@
 # Retro Phone
 
-A rotary-dial phone app for Android 10+ that replaces the default Phone app.
+A cherry-red 1950s rotary phone for Android 10+ that replaces the default Phone app.
 
-**Part 1 includes:**
-- Rotary dial: put a finger in a hole, spin to the brass stop and let go
-- Recents and Contacts: tap to dial, long-press to block
-- Incoming-call and in-call screens (answer, decline, mute, speaker, keypad, hang up)
-- Spam blocker: block list (numbers or prefixes like `+1800*`), block unknown numbers, block hidden numbers, and a log of blocked calls
-- Adding-machine calculator with a paper tape
+- **Dial:** photoreal chrome finger wheel on a red bakelite face. Spin a hole to the stop and let go; the number appears on an engraved brass plate. Swipe up to call.
+- **Sounds:** dial tone, a click per pulse as the dial winds back, and a mechanical bell for incoming calls (all synthesised in `art/sounds.py`).
+- **Incoming call:** lift the handset off the cradle to answer.
+- **On a call:** steel control panel with a glowing window, toggle switches (mute, speaker, keys) and a big red hang-up button. Keys gives you a mini rotary dial or push buttons for phone menus.
+- **Cards:** contacts as a rolodex. **Log:** typewritten call register.
+- **Settings (brass gear):** default app, spam blocker (block list, unknown and hidden numbers, blocked-call log), sounds.
 
-## Build without a PC (GitHub)
-1. Put this folder in a GitHub repository.
-2. Each push runs **Actions → Build Retro Phone**, which publishes `RetroPhone.apk` under **Releases → latest**.
-3. On the phone, open `https://github.com/<you>/<repo>/releases/latest`, download `RetroPhone.apk` and tap it.
+The art is rendered from height maps by the scripts in `art/` (`dial.py`, `assets.py`, `sounds.py`).
+Fonts: Limelight and Special Elite (SIL Open Font License).
 
-## Build on a PC
-Open the folder in Android Studio, plug in the phone (USB debugging on) and press ▶ Run.
-
-## First launch
-1. Tap **Set as default** when asked (or the red "Set" banner).
-2. Allow calls, contacts, call history and notifications.
-3. On the **Spam** tab, tap **Use as spam blocker**.
-
+Each push builds `RetroPhone.apk` under **Releases → latest**.
 To go back to the normal Phone app: Settings → Apps → Default apps → Phone app.
-
-Every build is signed with the same key (`app/debug.keystore`), so new builds install as updates.

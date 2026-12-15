@@ -5,11 +5,15 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Shader
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
-import android.view.SoundEffectConstants
 import android.view.View
 import android.view.animation.LinearInterpolator
 import kotlin.math.atan2
@@ -19,19 +23,42 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * A working rotary dial. Put a finger in a hole, spin it clockwise to the brass
- * finger stop and let go. The wheel winds back with a click per number and the
- * digit is dialled when it comes to rest, like the real thing.
- *
- * Angles are in degrees, measured clockwise from 3 o'clock (screen coordinates).
+ * The photoreal rotary dial. Built from pre-lit layers (see /art):
+ * plate → hole shadows → chrome finger wheel (turns; lighting stays fixed) → hole rims → finger stop → centre card.
+ * Put a finger in a hole, spin it to the stop and let go; the wheel winds back with a click per pulse.
  */
 class RotaryDialView(context: Context) : View(context) {
 
     var onDigit: ((Char) -> Unit)? = null
+    var onTouchStart: (() -> Unit)? = null
 
-    private val stopAngle = 60f      // where the finger stop sits (about 4 o'clock)
-    private val firstOffset = 35f    // distance from the stop back to hole "1"
-    private val step = 30f           // spacing between holes
+    private val plate = Art.get(context, R.drawable.dial_plate)
+    private val wheel = Art.get(context, R.drawable.dial_wheel)
+    private val chrome = Art.get(context, R.drawable.dial_chrome)
+    private val holeShadow = Art.get(context, R.drawable.dial_hole_shadow)
+    private val stop = Art.get(context, R.drawable.dial_stop)
+    private val hub = Art.get(context, R.drawable.dial_hub)
+
+    private val bmp = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val atop = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+    }
+    private val rimMatrix = Matrix()
+    private val rimShader = LinearGradient(
+        -RH * 0.72f, -RH * 0.72f, RH * 0.72f, RH * 0.72f,
+        intArrayOf(Color.rgb(40, 42, 46), Color.rgb(120, 124, 130), Color.rgb(246, 248, 252)),
+        floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+    )
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 7f
+        shader = rimShader
+    }
+    private val rimEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f
+        color = Color.argb(150, 0, 0, 0)
+    }
 
     private var wheelAngle = 0f
     private var activeHole = -1
@@ -39,130 +66,86 @@ class RotaryDialView(context: Context) : View(context) {
     private var lastTick = 0
     private var returning: ValueAnimator? = null
 
-    private var cx = 0f
-    private var cy = 0f
-    private var radius = 0f
-    private var holeRing = 0f
-    private var holeRadius = 0f
-
-    private val platePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.PAPER }
-    private val plateRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = Retro.BRASS
-    }
-    private val digitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Retro.BLACK; typeface = Retro.SERIF; textAlign = Paint.Align.CENTER
-    }
-    private val wheelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.BLACK }
-    private val holeRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = Retro.GREY
-    }
-    private val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.CREAM }
-    private val centerRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = Retro.RED
-    }
-    private val centerText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Retro.BROWN; typeface = Retro.SERIF; textAlign = Paint.Align.CENTER
-    }
-    private val stopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Retro.BRASS; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
-    }
-    private val wheelPath = Path()
+    private var scale = 1f
+    private var offX = 0f
+    private var offY = 0f
 
     init {
         contentDescription = "Rotary dial"
-        isHapticFeedbackEnabled = true
-        isSoundEffectsEnabled = true
     }
 
     private fun digitFor(hole: Int): Char = if (hole == 9) '0' else ('1' + hole)
-    private fun restAngle(hole: Int) = stopAngle - firstOffset - step * hole
-    private fun maxTurn(hole: Int) = firstOffset + step * hole
+    private fun restAngle(hole: Int) = STOP - FIRST - STEP * hole
+    private fun maxTurn(hole: Int) = FIRST + STEP * hole
     private fun rad(deg: Float) = Math.toRadians(deg.toDouble())
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        cx = w / 2f
-        cy = h / 2f
-        radius = min(w, h) / 2f * 0.94f
-        holeRing = radius * 0.70f
-        holeRadius = radius * 0.15f
-        digitPaint.textSize = holeRadius * 1.05f
-        centerText.textSize = radius * 0.11f
-        plateRim.strokeWidth = radius * 0.03f
-        holeRim.strokeWidth = radius * 0.012f
-        centerRing.strokeWidth = radius * 0.02f
-        stopPaint.strokeWidth = radius * 0.06f
+        scale = min(w, h) / ART
+        offX = (w - ART * scale) / 2f
+        offY = (h - ART * scale) / 2f
     }
 
     override fun onDraw(canvas: Canvas) {
-        if (radius <= 0f) return
+        if (scale <= 0f) return
+        canvas.save()
+        canvas.translate(offX, offY)
+        canvas.scale(scale, scale)
 
-        // Fixed number plate, visible through the holes.
-        canvas.drawCircle(cx, cy, radius, platePaint)
-        canvas.drawCircle(cx, cy, radius, plateRim)
-        for (i in 0..9) {
-            val a = rad(restAngle(i))
-            val x = cx + holeRing * cos(a).toFloat()
-            val y = cy + holeRing * sin(a).toFloat()
-            canvas.drawText(digitFor(i).toString(), x, y + digitPaint.textSize * 0.36f, digitPaint)
-        }
+        canvas.drawBitmap(plate, 0f, 0f, bmp)
 
-        // Black finger wheel with ten holes cut out, turned by wheelAngle.
-        wheelPath.reset()
-        wheelPath.fillType = Path.FillType.EVEN_ODD
-        wheelPath.addCircle(cx, cy, radius * 0.93f, Path.Direction.CW)
+        val hw = holeShadow.width / 2f
         for (i in 0..9) {
             val a = rad(restAngle(i) + wheelAngle)
-            wheelPath.addCircle(
-                cx + holeRing * cos(a).toFloat(),
-                cy + holeRing * sin(a).toFloat(),
-                holeRadius, Path.Direction.CW
-            )
-        }
-        wheelPath.addCircle(cx, cy, radius * 0.42f, Path.Direction.CW)
-        canvas.drawPath(wheelPath, wheelPaint)
-        for (i in 0..9) {
-            val a = rad(restAngle(i) + wheelAngle)
-            canvas.drawCircle(
-                cx + holeRing * cos(a).toFloat(),
-                cy + holeRing * sin(a).toFloat(),
-                holeRadius, holeRim
+            canvas.drawBitmap(
+                holeShadow,
+                C + RRING * cos(a).toFloat() - hw,
+                C + RRING * sin(a).toFloat() - hw, bmp
             )
         }
 
-        // Centre card.
-        canvas.drawCircle(cx, cy, radius * 0.40f, centerPaint)
-        canvas.drawCircle(cx, cy, radius * 0.33f, centerRing)
-        canvas.drawText("RETRO", cx, cy - centerText.textSize * 0.15f, centerText)
-        canvas.drawText("PHONE", cx, cy + centerText.textSize * 1.05f, centerText)
+        val layer = canvas.saveLayer(0f, 0f, ART, ART, null)
+        canvas.save()
+        canvas.rotate(wheelAngle, C, C)
+        canvas.drawBitmap(wheel, 0f, 0f, bmp)
+        canvas.restore()
+        canvas.drawBitmap(chrome, 0f, 0f, atop)
+        canvas.restoreToCount(layer)
 
-        // Brass finger stop, just past where the hole lands.
-        val sa = rad(stopAngle + 16f)
-        val inner = holeRing - holeRadius * 0.4f
-        val outer = radius * 1.0f
-        canvas.drawLine(
-            cx + inner * cos(sa).toFloat(), cy + inner * sin(sa).toFloat(),
-            cx + outer * cos(sa).toFloat(), cy + outer * sin(sa).toFloat(),
-            stopPaint
-        )
+        for (i in 0..9) {
+            val a = rad(restAngle(i) + wheelAngle)
+            val hx = C + RRING * cos(a).toFloat()
+            val hy = C + RRING * sin(a).toFloat()
+            rimMatrix.setTranslate(hx, hy)
+            rimShader.setLocalMatrix(rimMatrix)
+            canvas.drawCircle(hx, hy, RH - 3.5f, rim)
+            canvas.drawCircle(hx, hy, RH + 0.5f, rimEdge)
+        }
+
+        canvas.drawBitmap(stop, 0f, 0f, bmp)
+        canvas.drawBitmap(hub, 0f, 0f, bmp)
+        canvas.restore()
     }
 
-    private fun holeAt(x: Float, y: Float): Int {
+    private fun holeAt(ax: Float, ay: Float): Int {
         for (i in 0..9) {
             val a = rad(restAngle(i) + wheelAngle)
-            val hx = cx + holeRing * cos(a).toFloat()
-            val hy = cy + holeRing * sin(a).toFloat()
-            if (hypot(x - hx, y - hy) <= holeRadius * 1.35f) return i
+            val hx = RRING * cos(a).toFloat()
+            val hy = RRING * sin(a).toFloat()
+            if (hypot(ax - hx, ay - hy) <= RH * 1.3f) return i
         }
         return -1
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        val angle = Math.toDegrees(atan2((e.y - cy).toDouble(), (e.x - cx).toDouble())).toFloat()
+        val ax = (e.x - offX) / scale - C
+        val ay = (e.y - offY) / scale - C
+        val angle = Math.toDegrees(atan2(ay.toDouble(), ax.toDouble())).toFloat()
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (returning?.isRunning == true) return false
-                activeHole = holeAt(e.x, e.y)
+                activeHole = holeAt(ax, ay)
                 if (activeHole < 0) return false
+                onTouchStart?.invoke()
                 lastTouchAngle = angle
                 parent?.requestDisallowInterceptTouchEvent(true)
                 return true
@@ -172,7 +155,11 @@ class RotaryDialView(context: Context) : View(context) {
                 var d = angle - lastTouchAngle
                 while (d > 180f) d -= 360f
                 while (d < -180f) d += 360f
+                val before = wheelAngle
                 wheelAngle = (wheelAngle + d).coerceIn(0f, maxTurn(activeHole))
+                if (before < maxTurn(activeHole) && wheelAngle >= maxTurn(activeHole)) {
+                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                }
                 lastTouchAngle = angle
                 invalidate()
                 return true
@@ -201,17 +188,18 @@ class RotaryDialView(context: Context) : View(context) {
             digit?.let { onDigit?.invoke(it) }
             return
         }
-        lastTick = (wheelAngle / step).toInt()
+        lastTick = (wheelAngle / STEP).toInt()
         returning = ValueAnimator.ofFloat(wheelAngle, 0f).apply {
+            // a real dial returns at a steady ~10 pulses per second
             duration = (wheelAngle / 300f * 1000f).toLong().coerceAtLeast(120L)
             interpolator = LinearInterpolator()
             addUpdateListener {
                 wheelAngle = it.animatedValue as Float
-                val tick = (wheelAngle / step).toInt()
+                val tick = (wheelAngle / STEP).toInt()
                 if (tick != lastTick) {
                     lastTick = tick
+                    Sounds.click(context)
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    playSoundEffect(SoundEffectConstants.CLICK)
                 }
                 invalidate()
             }
@@ -224,5 +212,15 @@ class RotaryDialView(context: Context) : View(context) {
             })
             start()
         }
+    }
+
+    companion object {
+        const val ART = 1080f
+        const val C = 540f
+        const val RRING = 0.59f * 500f
+        const val RH = 0.121f * 500f
+        const val STOP = 60f
+        const val FIRST = 35f
+        const val STEP = 30f
     }
 }

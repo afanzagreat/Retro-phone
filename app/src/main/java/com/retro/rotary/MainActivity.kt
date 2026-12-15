@@ -1,108 +1,102 @@
 package com.retro.rotary
 
 import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.role.RoleManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.CallLog
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
-import android.text.Editable
 import android.text.InputType
-import android.text.TextUtils
-import android.text.TextWatcher
-import android.text.format.DateUtils
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.BaseAdapter
-import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : Activity() {
 
     private lateinit var content: FrameLayout
-    private lateinit var banner: LinearLayout
-    private val tabButtons = mutableListOf<Button>()
-    private var currentTab = 0
+    private lateinit var note: TextView
+    private val tabs = mutableListOf<BrassButton>()
+    private var screen = DIAL
+    private val handler = Handler(Looper.getMainLooper())
 
     private val dialed = StringBuilder()
-    private var numberView: TextView? = null
-    private var nameView: TextView? = null
-    private val calc = Calculator()
-
-    data class Row(val title: String, val sub: String, val number: String)
+    private var plate: BrassPlateView? = null
+    private var dialBox: View? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Sounds.init(this)
+        window.statusBarColor = Color.rgb(16, 38, 38)
+        window.navigationBarColor = Color.rgb(16, 38, 38)
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Retro.CREAM)
+        val root = WallpaperLayout(this)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(col, FrameLayout.LayoutParams(-1, -1))
+
+        // top row: paper note (when not default yet) + brass gear
+        val top = FrameLayout(this)
+        note = typed("NOT YOUR PHONE APP YET — TAP HERE", 13f, Retro.RED_INK).apply {
+            background = PaperDrawable(this@MainActivity, cornerDp = 2f)
+            setPadding(dpi(22), dpi(16), dpi(22), dpi(16))
+            setOnClickListener { requestRole(RoleManager.ROLE_DIALER, REQ_DIALER) }
+            rotation = -1.5f
         }
-
-        root.addView(label("RETRO  PHONE", 20f, Retro.BRASS).apply {
-            gravity = Gravity.CENTER
-            letterSpacing = 0.25f
-            setBackgroundColor(Retro.BLACK)
-            setPadding(0, dp(12), 0, dp(12))
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-
-        banner = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Retro.RED)
-            setPadding(dp(14), dp(8), dp(10), dp(8))
+        top.addView(note, FrameLayout.LayoutParams(-2, -2, Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = dpi(4) })
+        val gear = PictureView(this, Art.get(this, R.drawable.brass_gear)).apply {
+            contentDescription = "Settings"
+            setOnClickListener {
+                Sounds.click(this@MainActivity)
+                show(if (screen == SETTINGS) DIAL else SETTINGS)
+            }
         }
-        banner.addView(
-            label("Not your default phone app yet", 15f, Retro.CREAM),
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        )
-        banner.addView(retroButton("Set", Retro.CREAM, Retro.BLACK) { requestRole(RoleManager.ROLE_DIALER, REQ_DIALER) })
-        root.addView(banner)
+        top.addView(gear, FrameLayout.LayoutParams(dpi(54), dpi(54), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dpi(10) })
+        col.addView(top, LinearLayout.LayoutParams(-1, dpi(66)))
 
         content = FrameLayout(this)
-        root.addView(content, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        col.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Retro.BLACK)
-            setPadding(dp(2), dp(2), dp(2), dp(2))
+            setPadding(dpi(10), dpi(4), dpi(10), dpi(12))
         }
-        listOf("Dial", "Recents", "Contacts", "Calc", "Spam").forEachIndexed { i, name ->
-            val b = Button(this).apply {
-                text = name
-                isAllCaps = false
-                textSize = 13f
-                typeface = Retro.SERIF
-                setBackgroundColor(Color.TRANSPARENT)
-                stateListAnimator = null
-                setOnClickListener { show(i) }
-            }
-            tabButtons.add(b)
-            bar.addView(b, LinearLayout.LayoutParams(0, dp(54), 1f))
+        listOf("DIAL" to DIAL, "CARDS" to CARDS, "LOG" to LOG).forEach { (label, s) ->
+            val b = BrassButton(this, label) { show(s) }
+            tabs.add(b)
+            bar.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dpi(4), 0, dpi(4), 0) })
         }
-        root.addView(bar)
+        col.addView(bar)
         setContentView(root)
 
-        if (!handleDialIntent(intent)) show(0)
-        refreshBanner()
-
+        if (!handleDialIntent(intent)) show(DIAL)
+        refreshNote()
         if (savedInstanceState == null) {
-            if (!holds(RoleManager.ROLE_DIALER)) requestRole(RoleManager.ROLE_DIALER, REQ_DIALER)
-            else askPermissions()
+            if (!holds(RoleManager.ROLE_DIALER)) requestRole(RoleManager.ROLE_DIALER, REQ_DIALER) else askPermissions()
         }
     }
 
@@ -114,42 +108,46 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        refreshBanner()
-        if (currentTab == 1 || currentTab == 4) show(currentTab) // reload recents / blocked log
+        refreshNote()
+        if (screen == LOG || screen == SETTINGS) show(screen)
+        if (screen == DIAL && dialed.isEmpty()) startTone()
     }
 
-    // ---------- roles & permissions ----------
+    override fun onPause() {
+        stopTone()
+        super.onPause()
+    }
+
+    @Deprecated("Back goes to the dial first")
+    override fun onBackPressed() {
+        if (screen != DIAL) {
+            show(DIAL)
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    // ---------------- roles & permissions ----------------
 
     private fun roles(): RoleManager? = getSystemService(RoleManager::class.java)
-
-    private fun holds(role: String): Boolean = roles()?.isRoleHeld(role) == true
+    private fun holds(role: String) = roles()?.isRoleHeld(role) == true
 
     private fun requestRole(role: String, code: Int) {
         val rm = roles() ?: return
-        if (!rm.isRoleAvailable(role)) {
-            toast("This phone doesn't allow that")
-            return
-        }
-        if (rm.isRoleHeld(role)) {
-            toast("Already set")
-            return
-        }
+        if (!rm.isRoleAvailable(role)) { toast("This phone doesn't allow that"); return }
+        if (rm.isRoleHeld(role)) { toast("Already set"); return }
         startActivityForResult(rm.createRequestRoleIntent(role), code)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        refreshBanner()
+        refreshNote()
         if (requestCode == REQ_DIALER) askPermissions()
-        if (currentTab == 4) show(4)
+        if (screen == SETTINGS) show(SETTINGS)
     }
 
     private fun askPermissions() {
-        val wanted = mutableListOf(
-            Manifest.permission.CALL_PHONE,
-            Manifest.permission.READ_CONTACTS,
-            Manifest.permission.READ_CALL_LOG
-        )
+        val wanted = mutableListOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_CONTACTS, Manifest.permission.READ_CALL_LOG)
         if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
         val missing = wanted.filter { !has(it) }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), REQ_PERMS)
@@ -157,382 +155,454 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        show(currentTab)
+        if (screen != DIAL) show(screen)
     }
 
-    private fun refreshBanner() {
-        banner.visibility = if (holds(RoleManager.ROLE_DIALER)) View.GONE else View.VISIBLE
+    private fun refreshNote() {
+        note.visibility = if (holds(RoleManager.ROLE_DIALER)) View.GONE else View.VISIBLE
     }
 
-    // ---------- tabs ----------
+    // ---------------- screens ----------------
 
-    private fun show(tab: Int) {
-        currentTab = tab
-        tabButtons.forEachIndexed { i, b -> b.setTextColor(if (i == tab) Retro.BRASS else Retro.CREAM) }
+    private fun show(s: Int) {
+        if (s != DIAL) stopTone()
+        screen = s
+        tabs.forEachIndexed { i, b -> b.selectedLook = (i == s) }
         content.removeAllViews()
-        val pane = when (tab) {
-            0 -> dialPane()
-            1 -> recentsPane()
-            2 -> contactsPane()
-            3 -> calculatorView(calc)
-            else -> spamPane()
+        plate = null
+        val v = when (s) {
+            DIAL -> dialScreen()
+            CARDS -> cardsScreen()
+            LOG -> logScreen()
+            else -> settingsScreen()
         }
-        content.addView(pane, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        v.alpha = 0f
+        content.addView(v, FrameLayout.LayoutParams(-1, -1))
+        v.animate().alpha(1f).setDuration(180).start()
+        if (s == DIAL && dialed.isEmpty()) startTone()
     }
 
     private fun handleDialIntent(i: Intent?): Boolean {
         if (i == null) return false
         if (i.action != Intent.ACTION_DIAL && i.action != Intent.ACTION_VIEW) return false
         val data = i.data
-        if (data != null && data.scheme == "tel") {
-            dialed.setLength(0)
-            dialed.append(data.schemeSpecificPart.filter { it.isDigit() || it == '+' || it == '*' || it == '#' })
-        }
-        show(0)
+        if (data != null && data.scheme == "tel") setNumber(data.schemeSpecificPart)
+        show(DIAL)
         return true
     }
 
-    // ---------- dial ----------
+    private fun setNumber(n: String) {
+        dialed.setLength(0)
+        dialed.append(n.filter { it.isDigit() || it == '+' || it == '*' || it == '#' })
+    }
 
-    private fun dialPane(): View {
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+    // ---------------- dial ----------------
+
+    private fun dialScreen(): View {
+        val screenView = SwipeUpLayout(this)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        dialBox = box
+        screenView.addView(box, FrameLayout.LayoutParams(-1, -1))
+
+        val p = BrassPlateView(this).apply {
+            hint = "DIAL A NUMBER"
+            setOnClickListener {
+                if (dialed.isNotEmpty()) { dialed.setLength(dialed.length - 1); Sounds.click(this@MainActivity); updatePlate() }
+            }
+            setOnLongClickListener { dialed.setLength(0); updatePlate(); true }
         }
-        val num = label("", 34f, Retro.BLACK, Retro.MONO).apply {
+        plate = p
+        box.addView(p, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dpi(18), dpi(2), dpi(18), 0) })
+        box.addView(typed("tap plate to erase · hold to clear", 12f, Retro.CREAM).apply {
             gravity = Gravity.CENTER
-            hint = "spin to dial"
-            setHintTextColor(Retro.GREY)
-            setSingleLine()
-            ellipsize = TextUtils.TruncateAt.START
-        }
-        val who = label("", 17f, Retro.BROWN).apply { gravity = Gravity.CENTER }
-        numberView = num
-        nameView = who
-        col.addView(num, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        col.addView(who, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            setShadowLayer(dp(3f), 0f, dp(1f), Color.BLACK)
+            alpha = 0.8f
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(4) })
 
         val dial = RotaryDialView(this).apply {
-            onDigit = { d ->
-                if (dialed.length < 20) dialed.append(d)
-                updateNumber()
-            }
+            onTouchStart = { stopTone() }
+            onDigit = { d -> if (dialed.length < 20) dialed.append(d); updatePlate() }
         }
-        col.addView(dial, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        box.addView(dial, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(dpi(6), dpi(6), dpi(6), 0) })
 
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val back = retroButton("⌫", Retro.CREAM, Retro.BLACK) {
-            if (dialed.isNotEmpty()) dialed.setLength(dialed.length - 1)
-            updateNumber()
+        val hint = TextView(this).apply {
+            text = "▲   SWIPE UP TO CALL"
+            typeface = Fonts.deco(this@MainActivity)
+            textSize = 16f
+            letterSpacing = 0.12f
+            setTextColor(Retro.CREAM)
+            gravity = Gravity.CENTER
+            setShadowLayer(dp(4f), 0f, dp(1.5f), Color.BLACK)
         }
-        back.setOnLongClickListener { dialed.setLength(0); updateNumber(); true }
-        val plus = retroButton("+", Retro.CREAM, Retro.BLACK) {
-            if (dialed.isEmpty()) dialed.append('+')
-            updateNumber()
+        box.addView(hint, LinearLayout.LayoutParams(-1, dpi(40)))
+        ObjectAnimator.ofFloat(hint, View.ALPHA, 1f, 0.45f).apply {
+            duration = 1500; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE; start()
         }
-        val call = retroButton("Call", Retro.GREEN) { placeCall(dialed.toString()) }
-        row.addView(back, LinearLayout.LayoutParams(0, dp(60), 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
-        row.addView(plus, LinearLayout.LayoutParams(0, dp(60), 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
-        row.addView(call, LinearLayout.LayoutParams(0, dp(60), 2f).apply { setMargins(dp(4), 0, dp(4), 0) })
-        col.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-
-        updateNumber()
-        return col
+        screenView.onSwipe = { placeCall() }
+        screenView.target = box
+        updatePlate()
+        return screenView
     }
 
-    private fun updateNumber() {
+    private fun updatePlate() {
+        val p = plate ?: return
         val n = dialed.toString()
-        numberView?.text = n
-        nameView?.text = if (n.length >= 6) PhoneBook.nameFor(this, n) ?: "" else ""
+        p.main = formatNumber(n)
+        p.sub = if (n.length >= 6) (PhoneBook.nameFor(this, n)?.uppercase() ?: "") else ""
     }
 
-    private fun placeCall(number: String) {
+    private fun formatNumber(n: String): String = when {
+        n.length <= 4 -> n
+        n.length <= 7 -> n.dropLast(4) + "-" + n.takeLast(4)
+        n.length == 10 -> "${n.substring(0, 3)} ${n.substring(3, 6)} ${n.substring(6)}"
+        else -> n.chunked(3).joinToString(" ")
+    }
+
+    private fun startTone() {
+        Sounds.startDialTone(this)
+        handler.removeCallbacksAndMessages(TONE)
+        handler.postAtTime({ Sounds.stopDialTone() }, TONE, android.os.SystemClock.uptimeMillis() + 7000)
+    }
+
+    private fun stopTone() {
+        handler.removeCallbacksAndMessages(TONE)
+        Sounds.stopDialTone()
+    }
+
+    private fun placeCall() {
+        val number = dialed.toString()
         if (number.isBlank()) {
-            toast("Spin a number first")
+            plate?.let { p ->
+                ObjectAnimator.ofFloat(p, View.TRANSLATION_X, 0f, -dp(12f), dp(10f), -dp(6f), dp(3f), 0f).setDuration(380).start()
+            }
             return
         }
         if (!has(Manifest.permission.CALL_PHONE)) {
             requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), REQ_PERMS)
             return
         }
+        stopTone()
         try {
-            getSystemService(TelecomManager::class.java)
-                ?.placeCall(Uri.fromParts("tel", number, null), Bundle())
+            getSystemService(TelecomManager::class.java)?.placeCall(Uri.fromParts("tel", number, null), Bundle())
+            dialed.setLength(0)
+            handler.postDelayed({ updatePlate() }, 600)
         } catch (e: SecurityException) {
             toast("Couldn't place the call")
         }
     }
 
-    // ---------- recents & contacts ----------
+    /** Drag the dial up to call. Children that don't want a touch hand it to us. */
+    inner class SwipeUpLayout(c: Context) : FrameLayout(c) {
+        var onSwipe: (() -> Unit)? = null
+        var target: View? = null
+        private var downY = 0f
+        private var vt: VelocityTracker? = null
 
-    private fun recentsPane(): View {
-        if (!has(Manifest.permission.READ_CALL_LOG)) return permissionPane("Allow call history to see recent calls")
-        val rows = mutableListOf<Row>()
-        try {
-            contentResolver.query(
-                CallLog.Calls.CONTENT_URI,
-                arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.TYPE, CallLog.Calls.DATE),
-                null, null, "${CallLog.Calls.DATE} DESC"
-            )?.use { c ->
-                while (c.moveToNext() && rows.size < 300) {
-                    val num = c.getString(0) ?: ""
-                    val name = c.getString(1)
-                    val mark = when (c.getInt(2)) {
-                        CallLog.Calls.INCOMING_TYPE -> "↙"
-                        CallLog.Calls.OUTGOING_TYPE -> "↗"
-                        CallLog.Calls.MISSED_TYPE -> "✗"
-                        CallLog.Calls.REJECTED_TYPE -> "⊘"
-                        CallLog.Calls.BLOCKED_TYPE -> "⛔"
-                        else -> "•"
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            val t = target ?: return false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downY = e.rawY
+                    vt?.recycle(); vt = VelocityTracker.obtain().also { it.addMovement(e) }
+                    t.animate().cancel()
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    vt?.addMovement(e)
+                    val dy = e.rawY - downY
+                    t.translationY = if (dy < 0) dy * 0.35f else dy * 0.08f
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    vt?.addMovement(e)
+                    val v = vt?.let { it.computeCurrentVelocity(1000); it.yVelocity } ?: 0f
+                    vt?.recycle(); vt = null
+                    val dy = e.rawY - downY
+                    val go = e.actionMasked == MotionEvent.ACTION_UP && (dy < -dp(110f) || (dy < -dp(40f) && v < -dp(900f)))
+                    if (go) {
+                        t.animate().translationY(-dp(40f)).setDuration(120).withEndAction {
+                            t.animate().translationY(0f).setInterpolator(OvershootInterpolator(1.2f)).setDuration(420).start()
+                        }.start()
+                        onSwipe?.invoke()
+                    } else {
+                        t.animate().translationY(0f).setInterpolator(OvershootInterpolator(1.4f)).setDuration(360).start()
                     }
-                    val title = "$mark  ${if (!name.isNullOrBlank()) name else num.ifBlank { "Hidden number" }}"
-                    val time = DateUtils.getRelativeTimeSpanString(c.getLong(3)).toString()
-                    val sub = if (!name.isNullOrBlank()) "$num  ·  $time" else time
-                    rows.add(Row(title, sub, num))
                 }
             }
-        } catch (e: Exception) {
-            return permissionPane("Couldn't read call history")
+            return true
         }
-        return listPane(rows, "No calls yet", onTap = { dialNumber(it.number) }, onLong = { confirmBlock(it.number) })
     }
 
-    private fun contactsPane(): View {
-        if (!has(Manifest.permission.READ_CONTACTS)) return permissionPane("Allow contacts to see them here")
-        val all = mutableListOf<Row>()
+    // ---------------- cards (rolodex) ----------------
+
+    private fun cardsScreen(): View {
+        if (!has(Manifest.permission.READ_CONTACTS)) return notePage("Allow contacts to fill the rolodex.") { askPermissions() }
+        val cards = mutableListOf<Card>()
         try {
             contentResolver.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                 arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
                     ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                     ContactsContract.CommonDataKinds.Phone.NUMBER
                 ),
                 null, null, "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE NOCASE ASC"
             )?.use { c ->
-                val seen = HashSet<String>()
+                val byId = LinkedHashMap<Long, Pair<String, MutableList<String>>>()
                 while (c.moveToNext()) {
-                    val name = c.getString(0) ?: continue
-                    val num = c.getString(1) ?: continue
-                    if (seen.add(name + num.filter { it.isDigit() })) all.add(Row(name, num, num))
+                    val id = c.getLong(0)
+                    val name = c.getString(1) ?: continue
+                    val num = c.getString(2) ?: continue
+                    val entry = byId.getOrPut(id) { name to mutableListOf() }
+                    if (entry.second.none { it.filter(Char::isDigit) == num.filter(Char::isDigit) }) entry.second.add(num)
+                }
+                byId.values.forEach { cards.add(Card(it.first, it.second)) }
+            }
+        } catch (e: Exception) {
+            return notePage("Couldn't open your contacts.") { askPermissions() }
+        }
+        val rolodex = RolodexView(this)
+        rolodex.cards = cards
+        rolodex.onPick = { card -> pickNumber(card) { n -> setNumber(n); show(DIAL) } }
+        rolodex.onHold = { card -> pickNumber(card) { n -> confirmBlock(n) } }
+        return rolodex
+    }
+
+    private fun pickNumber(card: Card, then: (String) -> Unit) {
+        if (card.numbers.size <= 1) { card.numbers.firstOrNull()?.let(then); return }
+        AlertDialog.Builder(this)
+            .setTitle(card.name)
+            .setItems(card.numbers.toTypedArray()) { _, i -> then(card.numbers[i]) }
+            .show()
+    }
+
+    // ---------------- typed call log ----------------
+
+    data class LogRow(val line1: String, val line2: String, val number: String, val red: Boolean)
+
+    private fun logScreen(): View {
+        if (!has(Manifest.permission.READ_CALL_LOG)) return notePage("Allow call history to type up the log.") { askPermissions() }
+        val rows = mutableListOf<LogRow>()
+        val fmt = SimpleDateFormat("dd MMM  HH:mm", Locale.US)
+        try {
+            contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.TYPE, CallLog.Calls.DATE, CallLog.Calls.DURATION),
+                null, null, "${CallLog.Calls.DATE} DESC"
+            )?.use { c ->
+                while (c.moveToNext() && rows.size < 300) {
+                    val num = c.getString(0) ?: ""
+                    val name = c.getString(1)
+                    val type = c.getInt(2)
+                    val (word, red) = when (type) {
+                        CallLog.Calls.INCOMING_TYPE -> "IN" to false
+                        CallLog.Calls.OUTGOING_TYPE -> "OUT" to false
+                        CallLog.Calls.MISSED_TYPE -> "MISSED" to true
+                        CallLog.Calls.REJECTED_TYPE -> "DECLINED" to true
+                        CallLog.Calls.BLOCKED_TYPE -> "BLOCKED" to true
+                        else -> "—" to false
+                    }
+                    val who = if (!name.isNullOrBlank()) name.uppercase() else num.ifBlank { "HIDDEN NUMBER" }
+                    val secs = c.getLong(4)
+                    val dur = if (secs > 0) "  ·  %d:%02d".format(secs / 60, secs % 60) else ""
+                    val line2 = (if (!name.isNullOrBlank()) num else "") + dur
+                    rows.add(LogRow("${fmt.format(Date(c.getLong(3))).uppercase()}   ${word.padEnd(8)} $who", line2.trim(' ', '·'), num, red))
                 }
             }
         } catch (e: Exception) {
-            return permissionPane("Couldn't read contacts")
+            return notePage("Couldn't read your call history.") { askPermissions() }
         }
-
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val search = EditText(this).apply {
-            hint = "Search"
-            setSingleLine()
-            textSize = 18f
-            typeface = Retro.SERIF
-            background = roundedBox(this@MainActivity, Retro.PAPER, 10)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+        val page = FrameLayout(this).apply { background = PaperDrawable(this@MainActivity, margin = true) }
+        val list = ListView(this).apply {
+            divider = null
+            selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            clipToPadding = false
+            setPadding(dpi(62), dpi(20), dpi(18), dpi(20))
+            isVerticalScrollBarEnabled = false
         }
-        col.addView(search, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            setMargins(dp(12), dp(10), dp(12), dp(4))
-        })
-        val adapter = RowAdapter(all.toMutableList())
-        val list = makeListView(adapter, onTap = { dialNumber(it.number) }, onLong = { confirmBlock(it.number) })
-        col.addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-        search.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                val q = s?.toString()?.trim().orEmpty()
-                adapter.setRows(if (q.isEmpty()) all else all.filter {
-                    it.title.contains(q, ignoreCase = true) || it.number.filter { ch -> ch.isDigit() }.contains(q)
-                })
+        list.addHeaderView(typed("CALL  REGISTER", 20f, Retro.INK).apply {
+            typeface = Fonts.deco(this@MainActivity)
+            setPadding(0, dpi(10), 0, dpi(14))
+        }, null, false)
+        if (rows.isEmpty()) list.addHeaderView(typed("No calls yet.", 15f, Retro.INK), null, false)
+        list.adapter = object : BaseAdapter() {
+            override fun getCount() = rows.size
+            override fun getItem(position: Int): Any = rows[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val box = (convertView as? LinearLayout) ?: LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(0, dpi(7), 0, dpi(7))
+                    addView(typed("", 14.5f, Retro.INK))
+                    addView(typed("", 13f, Color.rgb(90, 80, 70)).apply { setPadding(dpi(14), dpi(1), 0, 0) })
+                }
+                val r = rows[position]
+                (box.getChildAt(0) as TextView).apply {
+                    text = r.line1
+                    setTextColor(if (r.red) Retro.RED_INK else Retro.INK)
+                    alpha = 0.88f + (position * 37 % 10) / 100f   // uneven typewriter ink
+                }
+                (box.getChildAt(1) as TextView).apply {
+                    text = r.line2
+                    visibility = if (r.line2.isEmpty()) View.GONE else View.VISIBLE
+                }
+                return box
             }
-        })
-        return col
+        }
+        list.setOnItemClickListener { _, _, pos, _ ->
+            val r = list.getItemAtPosition(pos) as? LogRow ?: return@setOnItemClickListener
+            if (r.number.isNotBlank()) { setNumber(r.number); show(DIAL) }
+        }
+        list.setOnItemLongClickListener { _, _, pos, _ ->
+            (list.getItemAtPosition(pos) as? LogRow)?.let { confirmBlock(it.number) }
+            true
+        }
+        page.addView(list, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dpi(10), dpi(10), dpi(10), dpi(10)) })
+        return page.also { it.setPadding(dpi(6), 0, dpi(6), dpi(4)) }
     }
 
-    private fun dialNumber(number: String) {
-        dialed.setLength(0)
-        dialed.append(number.filter { it.isDigit() || it == '+' || it == '*' || it == '#' })
-        show(0)
+    // ---------------- settings & spam blocker ----------------
+
+    private fun settingsScreen(): View {
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpi(36), dpi(30), dpi(30), dpi(34))
+        }
+        scroll.addView(col)
+        val page = FrameLayout(this).apply {
+            background = PaperDrawable(this@MainActivity)
+            setPadding(dpi(6), 0, dpi(6), dpi(4))
+            addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        }
+
+        col.addView(typed("SETTINGS", 24f, Retro.INK).apply { typeface = Fonts.deco(this@MainActivity) })
+
+        heading(col, "TELEPHONE")
+        val isDialer = holds(RoleManager.ROLE_DIALER)
+        col.addView(checkRow(if (isDialer) "Retro Phone is your phone app" else "Make Retro Phone your phone app", isDialer) {
+            requestRole(RoleManager.ROLE_DIALER, REQ_DIALER)
+        })
+
+        heading(col, "SPAM BLOCKER")
+        val screening = holds(RoleManager.ROLE_CALL_SCREENING)
+        col.addView(checkRow(if (screening) "Screening calls before they ring" else "Let Retro Phone screen calls", screening) {
+            requestRole(RoleManager.ROLE_CALL_SCREENING, REQ_SCREENING)
+        })
+        col.addView(checkRow("Block numbers not in my contacts", Blocker.blockUnknown(this)) {
+            Blocker.setBlockUnknown(this, !Blocker.blockUnknown(this)); show(SETTINGS)
+        })
+        col.addView(checkRow("Block hidden / private numbers", Blocker.blockHidden(this)) {
+            Blocker.setBlockHidden(this, !Blocker.blockHidden(this)); show(SETTINGS)
+        })
+
+        col.addView(typed("Block list (end with * for a whole prefix, e.g. +1800*):", 13f, Color.rgb(90, 80, 70)).apply {
+            setPadding(0, dpi(14), 0, dpi(4))
+        })
+        val addRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
+        val input = EditText(this).apply {
+            hint = "number"
+            typeface = Fonts.typewriter(this@MainActivity)
+            textSize = 16f
+            setTextColor(Retro.INK)
+            setHintTextColor(Color.rgb(160, 150, 130))
+            inputType = InputType.TYPE_CLASS_PHONE
+            setSingleLine()
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Retro.INK)
+        }
+        addRow.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+        addRow.addView(typed("[ ADD ]", 16f, Retro.RED_INK).apply {
+            setPadding(dpi(12), dpi(10), dpi(4), dpi(10))
+            setOnClickListener {
+                val v = input.text.toString().trim()
+                if (v.isNotEmpty()) { Blocker.add(this@MainActivity, v); show(SETTINGS) }
+            }
+        })
+        col.addView(addRow)
+        val entries = Blocker.list(this)
+        if (entries.isEmpty()) col.addView(typed("— nothing blocked —", 14f, Color.rgb(120, 110, 95)).apply { setPadding(0, dpi(6), 0, 0) })
+        for (e in entries) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dpi(6), 0, 0) }
+            row.addView(typed(e, 16f, Retro.INK), LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(typed("(remove)", 14f, Retro.RED_INK).apply {
+                setOnClickListener { Blocker.remove(this@MainActivity, e); show(SETTINGS) }
+            })
+            col.addView(row)
+        }
+        val log = Blocker.log(this)
+        if (log.isNotEmpty()) {
+            col.addView(typed("Recently blocked:", 13f, Color.rgb(90, 80, 70)).apply { setPadding(0, dpi(16), 0, dpi(2)) })
+            for (line in log.take(12)) col.addView(typed(line, 12.5f, Retro.RED_INK).apply { setPadding(0, dpi(3), 0, 0) })
+            col.addView(typed("(clear)", 14f, Retro.RED_INK).apply {
+                setPadding(0, dpi(8), 0, 0)
+                setOnClickListener { Blocker.clearLog(this@MainActivity); show(SETTINGS) }
+            })
+        }
+
+        heading(col, "SOUND")
+        col.addView(checkRow("Dial tone when you open the dial", Prefs.dialTone(this)) { Prefs.setDialTone(this, !Prefs.dialTone(this)); show(SETTINGS) })
+        col.addView(checkRow("Clicks as the dial winds back", Prefs.sounds(this)) { Prefs.setSounds(this, !Prefs.sounds(this)); show(SETTINGS) })
+        col.addView(checkRow("Old bell for incoming calls", Prefs.bell(this)) { Prefs.setBell(this, !Prefs.bell(this)); show(SETTINGS) })
+        col.addView(typed("(off = your phone's normal ringtone)", 12f, Color.rgb(120, 110, 95)).apply { setPadding(dpi(34), 0, 0, 0) })
+
+        heading(col, "GOING BACK")
+        col.addView(typed("To use your old phone app again: Settings → Apps → Default apps → Phone app.", 13f, Color.rgb(90, 80, 70)))
+        return page
+    }
+
+    private fun heading(col: LinearLayout, text: String) {
+        col.addView(typed(text, 15f, Retro.RED_INK).apply {
+            letterSpacing = 0.15f
+            setPadding(0, dpi(24), 0, dpi(6))
+        })
+    }
+
+    private fun checkRow(text: String, on: Boolean, tap: () -> Unit): View =
+        typed("[${if (on) "X" else "  "}]  $text", 16f, Retro.INK).apply {
+            setPadding(0, dpi(8), 0, dpi(8))
+            setOnClickListener { Sounds.click(this@MainActivity); tap() }
+        }
+
+    // ---------------- shared bits ----------------
+
+    private fun notePage(msg: String, action: () -> Unit): View {
+        val wrap = FrameLayout(this)
+        val t = typed("$msg\n\n[ TAP TO ALLOW ]", 17f, Retro.INK).apply {
+            gravity = Gravity.CENTER
+            background = PaperDrawable(this@MainActivity)
+            setPadding(dpi(36), dpi(40), dpi(36), dpi(40))
+            rotation = 1.2f
+            setOnClickListener { action() }
+        }
+        wrap.addView(t, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply { setMargins(dpi(24), 0, dpi(24), 0) })
+        return wrap
     }
 
     private fun confirmBlock(number: String) {
         if (number.isBlank()) return
         AlertDialog.Builder(this)
             .setTitle("Block $number?")
-            .setMessage("Calls from this number will be rejected silently.")
-            .setPositiveButton("Block") { _, _ ->
-                Blocker.add(this, number)
-                toast("Blocked")
-            }
+            .setMessage("Calls from this number will be turned away before they ring.")
+            .setPositiveButton("Block") { _, _ -> Blocker.add(this, number); toast("Blocked") }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    inner class RowAdapter(private var rows: List<Row>) : BaseAdapter() {
-        fun setRows(r: List<Row>) {
-            rows = r
-            notifyDataSetChanged()
-        }
-
-        override fun getCount() = rows.size
-        override fun getItem(position: Int): Any = rows[position]
-        override fun getItemId(position: Int) = position.toLong()
-
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val box = (convertView as? LinearLayout) ?: LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(18), dp(12), dp(18), dp(12))
-                addView(label("", 19f))
-                addView(label("", 14f, Retro.GREY, Retro.MONO))
-            }
-            val r = rows[position]
-            (box.getChildAt(0) as TextView).text = r.title
-            (box.getChildAt(1) as TextView).text = r.sub
-            return box
-        }
-    }
-
-    private fun makeListView(adapter: RowAdapter, onTap: (Row) -> Unit, onLong: (Row) -> Unit): ListView =
-        ListView(this).apply {
-            this.adapter = adapter
-            divider = android.graphics.drawable.ColorDrawable(Retro.BRASS)
-            dividerHeight = 1
-            setOnItemClickListener { _, _, pos, _ -> onTap(adapter.getItem(pos) as Row) }
-            setOnItemLongClickListener { _, _, pos, _ -> onLong(adapter.getItem(pos) as Row); true }
-        }
-
-    private fun listPane(rows: List<Row>, empty: String, onTap: (Row) -> Unit, onLong: (Row) -> Unit): View {
-        if (rows.isEmpty()) return messagePane(empty)
-        return makeListView(RowAdapter(rows), onTap, onLong)
-    }
-
-    private fun messagePane(text: String): View = label(text, 18f, Retro.GREY).apply {
-        gravity = Gravity.CENTER
-        setPadding(dp(24), dp(24), dp(24), dp(24))
-    }
-
-    private fun permissionPane(text: String): View {
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(24), dp(24), dp(24), dp(24))
-        }
-        col.addView(label(text, 18f, Retro.BROWN).apply { gravity = Gravity.CENTER })
-        col.addView(retroButton("Allow") { askPermissions() }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(16) })
-        return col
-    }
-
-    // ---------- spam blocker ----------
-
-    private fun spamPane(): View {
-        val scroll = ScrollView(this)
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(16), dp(18), dp(24))
-        }
-        scroll.addView(col)
-
-        col.addView(label("Spam Blocker", 26f))
-
-        val active = holds(RoleManager.ROLE_CALL_SCREENING) || holds(RoleManager.ROLE_DIALER)
-        col.addView(label(
-            if (active) "● On: calls are checked before they ring" else "○ Off: not allowed to screen calls yet",
-            16f, if (active) Retro.GREEN else Retro.RED
-        ).apply { setPadding(0, dp(6), 0, dp(6)) })
-        if (!holds(RoleManager.ROLE_CALL_SCREENING)) {
-            col.addView(retroButton("Use as spam blocker") {
-                requestRole(RoleManager.ROLE_CALL_SCREENING, REQ_SCREENING)
-            })
-        }
-
-        col.addView(spacer())
-        col.addView(toggle("Block numbers not in my contacts", Blocker.blockUnknown(this)) {
-            Blocker.setBlockUnknown(this, it)
-        })
-        col.addView(toggle("Block hidden / private numbers", Blocker.blockHidden(this)) {
-            Blocker.setBlockHidden(this, it)
-        })
-
-        col.addView(spacer())
-        col.addView(label("Block list", 21f))
-        col.addView(label("Add a number, or a prefix ending in * (e.g. +1800*). Long-press a call in Recents to block it too.", 14f, Retro.GREY)
-            .apply { setPadding(0, dp(2), 0, dp(8)) })
-
-        val addRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val input = EditText(this).apply {
-            hint = "+966…"
-            inputType = InputType.TYPE_CLASS_PHONE
-            setSingleLine()
-            background = roundedBox(this@MainActivity, Retro.PAPER, 10)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }
-        addRow.addView(input, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-        addRow.addView(retroButton("Add") {
-            val v = input.text.toString().trim()
-            if (v.isNotEmpty()) {
-                Blocker.add(this, v)
-                show(4)
-            }
-        })
-        col.addView(addRow)
-
-        val entries = Blocker.list(this)
-        if (entries.isEmpty()) col.addView(label("Nothing blocked yet.", 15f, Retro.GREY).apply { setPadding(0, dp(8), 0, 0) })
-        for (e in entries) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(6), 0, 0)
-            }
-            row.addView(label(e, 18f, Retro.BLACK, Retro.MONO), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(retroButton("Remove", Retro.CREAM, Retro.RED) {
-                Blocker.remove(this, e)
-                show(4)
-            })
-            col.addView(row)
-        }
-
-        col.addView(spacer())
-        col.addView(label("Recently blocked", 21f))
-        val log = Blocker.log(this)
-        if (log.isEmpty()) {
-            col.addView(label("No calls blocked yet.", 15f, Retro.GREY).apply { setPadding(0, dp(6), 0, 0) })
-        } else {
-            for (line in log) col.addView(label(line, 14f, Retro.BROWN, Retro.MONO).apply { setPadding(0, dp(6), 0, 0) })
-            col.addView(retroButton("Clear log", Retro.CREAM, Retro.BLACK) {
-                Blocker.clearLog(this)
-                show(4)
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
-        }
-        return scroll
-    }
-
-    @Suppress("UseSwitchCompatOrMaterialCode")
-    private fun toggle(text: String, on: Boolean, changed: (Boolean) -> Unit): View =
-        Switch(this).apply {
-            this.text = text
-            textSize = 17f
-            typeface = Retro.SERIF
-            setTextColor(Retro.BLACK)
-            isChecked = on
-            setPadding(0, dp(8), 0, dp(8))
-            setOnCheckedChangeListener { _, isOn -> changed(isOn) }
-        }
-
-    private fun spacer(): View = View(this).apply {
-        setBackgroundColor(Retro.BRASS)
-        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
-            topMargin = dp(16); bottomMargin = dp(16)
-        }
+    private fun typed(text: String, size: Float, color: Int): TextView = TextView(this).apply {
+        this.text = text
+        textSize = size
+        typeface = Fonts.typewriter(this@MainActivity)
+        setTextColor(color)
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     companion object {
+        const val DIAL = 0
+        const val CARDS = 1
+        const val LOG = 2
+        const val SETTINGS = 3
         private const val REQ_DIALER = 1
         private const val REQ_SCREENING = 2
         private const val REQ_PERMS = 3
+        private val TONE = Any()
     }
 }
