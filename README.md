@@ -21,3 +21,12 @@ A separate app in `calc/`: a mid-70s pocket calculator with a brushed-silver bod
 
 - **Paper tape** prints out of the top. Tap any printed line to change it and everything after it recalculates. Drag the tape up (or press TEAR) to tear it off: it's saved under **TAPES** and you can share it.
 - **SIMPLE / FULL** switch. Full mode adds **VAT+ / VAT−** (15%, SAR), **−%** discounts that chain and print what you saved, **+%** tips, and **SPLIT** between people.
+
+# Retro Clock
+
+A separate app in `clock/`: nixie tubes in a black steel instrument case, switched with a chicken-head selector knob.
+
+- **Clock:** glowing nixie hours and minutes, small tubes for seconds, a blinking neon colon.
+- **Alarms:** set the time by dragging the tubes, pick days with jewel lamps, and choose a sound per alarm (twin bell, a soft chime that gets louder, or your own song).
+- **Waking up:** no snooze. The alarm volume is held at maximum and the volume buttons do nothing. It stops only when you solve a random hard puzzle: three sums, an 8-lamp memory pattern, the 8-tile slide puzzle, or an 8-digit code on the rotary dial.
+- **Timer** and **stopwatch** with laps.

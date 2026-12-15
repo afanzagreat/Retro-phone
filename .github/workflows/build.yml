@@ -25,11 +25,12 @@ jobs:
       - name: Build the app
         run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Publish RetroPhone.apk and RetroCalc.apk as the "latest" download
+      - name: Publish the three apps as the "latest" download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk RetroPhone.apk
           cp calc/build/outputs/apk/debug/calc-debug.apk RetroCalc.apk
+          cp clock/build/outputs/apk/debug/clock-debug.apk RetroClock.apk
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest RetroPhone.apk RetroCalc.apk --title "Retro Phone + Retro Calc (latest build)" --notes "Built from ${GITHUB_SHA::7}"
+          gh release create latest RetroPhone.apk RetroCalc.apk RetroClock.apk --title "Retro Phone, Calc and Clock (latest build)" --notes "Built from ${GITHUB_SHA::7}"

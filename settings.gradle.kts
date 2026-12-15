@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "RetroPhone"
-include(":app", ":calc")
+include(":app", ":calc", ":clock")
