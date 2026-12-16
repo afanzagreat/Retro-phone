@@ -67,7 +67,10 @@ class MainActivity : Activity() {
         head.addView(ModeSwitch(this, full) { on -> full = on; Store.setFull(this, on); buildKeys() }, LinearLayout.LayoutParams(dpi(170), dpi(56)))
         body.addView(head, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dpi(6), 0, dpi(4), 0) })
 
-        led = LedDisplay(this)
+        led = LedDisplay(this).apply {
+            contentDescription = "Display: tap to copy"
+            setOnClickListener { copyResult() }
+        }
         body.addView(led, LinearLayout.LayoutParams(-1, dpi(94)).apply { setMargins(dpi(4), dpi(6), dpi(4), dpi(10)) })
 
         keys = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -85,7 +88,37 @@ class MainActivity : Activity() {
             tapeView.setRows(tape.rows(), printed = true)
             Sfx.print(this)
             Store.save(this, tape)
+            tips()
         }
+    }
+
+    /** One-time tips, the first times you finish a sum. */
+    private fun tips() {
+        val p = getSharedPreferences("calc", MODE_PRIVATE)
+        val done = tape.sessions.count { it.closed }
+        when {
+            done >= 1 && !p.getBoolean("tip_edit", false) -> {
+                p.edit().putBoolean("tip_edit", true).apply()
+                handler.postDelayed({ showNote("TIP \u00B7 TAP ANY PRINTED LINE TO FIX IT", 3200L) }, 500)
+            }
+            done >= 2 && !p.getBoolean("tip_tear", false) -> {
+                p.edit().putBoolean("tip_tear", true).apply()
+                handler.postDelayed({ showNote("TIP \u00B7 PULL THE TAPE UP TO TEAR IT OFF", 3200L) }, 500)
+            }
+            done >= 3 && !p.getBoolean("tip_copy", false) -> {
+                p.edit().putBoolean("tip_copy", true).apply()
+                handler.postDelayed({ showNote("TIP \u00B7 TAP THE DISPLAY TO COPY \u00B7 HOLD C TO CLEAR", 3200L) }, 500)
+            }
+        }
+    }
+
+    private fun copyResult() {
+        val (text, _) = calc.display()
+        if (text == "Error") return
+        val cm = getSystemService(android.content.ClipboardManager::class.java) ?: return
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Retro Calc", text))
+        Sfx.thock(this)
+        showNote("COPIED  $text")
     }
 
     // ---------------- keys ----------------
@@ -112,7 +145,8 @@ class MainActivity : Activity() {
                     k == "C" || k == "⌫" -> RubberKey.Kind.OP
                     else -> RubberKey.Kind.FN
                 }
-                line.addView(RubberKey(this, k, kind) { press(k) }, LinearLayout.LayoutParams(0, keyH, 1f))
+                val hold: (() -> Unit)? = if (k == "C") ({ calc.clearSum(); refresh(); showNote("SUM CLEARED") }) else null
+                line.addView(RubberKey(this, k, kind, hold) { press(k) }, LinearLayout.LayoutParams(0, keyH, 1f))
             }
             keys.addView(line)
         }
@@ -146,6 +180,7 @@ class MainActivity : Activity() {
         val left = calc.editLabel() ?: calc.pendingSymbol()
         led.show(text, left, if (money) CURRENCY else "")
         tapeView.editRef = calc.edit
+        tapeView.ghost = calc.ghostRows()
     }
 
     private fun tapRow(row: Row) {

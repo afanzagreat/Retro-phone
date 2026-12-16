@@ -11,8 +11,8 @@ android {
         applicationId = "com.retro.calc"
         minSdk = 29
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     // Same fixed key as Retro Phone, so updates install over each other.

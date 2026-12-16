@@ -48,6 +48,7 @@ class MainActivity : Activity() {
     private val dialed = StringBuilder()
     private var plate: BrassPlateView? = null
     private var dialBox: View? = null
+    private var contactsPane: ContactsPane? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -120,6 +121,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Back goes to the dial first")
     override fun onBackPressed() {
+        if (screen == CARDS && contactsPane?.closeCard() == true) return
         if (screen != DIAL) {
             show(DIAL)
         } else {
@@ -170,6 +172,7 @@ class MainActivity : Activity() {
         tabs.forEachIndexed { i, b -> b.selectedLook = (i == s) }
         content.removeAllViews()
         plate = null
+        contactsPane = null
         val v = when (s) {
             DIAL -> dialScreen()
             CARDS -> cardsScreen()
@@ -269,6 +272,18 @@ class MainActivity : Activity() {
         Sounds.stopDialTone()
     }
 
+    private fun callNumber(number: String) {
+        if (!has(Manifest.permission.CALL_PHONE)) {
+            requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), REQ_PERMS)
+            return
+        }
+        try {
+            getSystemService(TelecomManager::class.java)?.placeCall(Uri.fromParts("tel", number, null), Bundle())
+        } catch (e: SecurityException) {
+            toast("Couldn't place the call")
+        }
+    }
+
     private fun placeCall() {
         val number = dialed.toString()
         if (number.isBlank()) {
@@ -334,36 +349,31 @@ class MainActivity : Activity() {
     // ---------------- cards (rolodex) ----------------
 
     private fun cardsScreen(): View {
-        if (!has(Manifest.permission.READ_CONTACTS)) return notePage("Allow contacts to fill the rolodex.") { askPermissions() }
-        val cards = mutableListOf<Card>()
-        try {
-            contentResolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(
-                    ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
-                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                    ContactsContract.CommonDataKinds.Phone.NUMBER
-                ),
-                null, null, "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE NOCASE ASC"
-            )?.use { c ->
-                val byId = LinkedHashMap<Long, Pair<String, MutableList<String>>>()
-                while (c.moveToNext()) {
-                    val id = c.getLong(0)
-                    val name = c.getString(1) ?: continue
-                    val num = c.getString(2) ?: continue
-                    val entry = byId.getOrPut(id) { name to mutableListOf() }
-                    if (entry.second.none { it.filter(Char::isDigit) == num.filter(Char::isDigit) }) entry.second.add(num)
-                }
-                byId.values.forEach { cards.add(Card(it.first, it.second)) }
-            }
-        } catch (e: Exception) {
+        if (!has(Manifest.permission.READ_CONTACTS)) return notePage("Allow contacts to see them here.") { askPermissions() }
+        val people = try { ContactsRepo.load(this) } catch (e: Exception) {
             return notePage("Couldn't open your contacts.") { askPermissions() }
         }
-        val rolodex = RolodexView(this)
-        rolodex.cards = cards
-        rolodex.onPick = { card -> pickNumber(card) { n -> setNumber(n); show(DIAL) } }
-        rolodex.onHold = { card -> pickNumber(card) { n -> confirmBlock(n) } }
-        return rolodex
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        if (prefs.getBoolean("rolodex", false)) {
+            val wrap = FrameLayout(this)
+            val rolodex = RolodexView(this)
+            rolodex.cards = people.map { Card(it.name, it.numbers.map { n -> n.first }) }
+            rolodex.onPick = { card -> pickNumber(card) { n -> setNumber(n); show(DIAL) } }
+            rolodex.onHold = { card -> pickNumber(card) { n -> confirmBlock(n) } }
+            wrap.addView(rolodex, FrameLayout.LayoutParams(-1, -1))
+            wrap.addView(typed("[ LIST ]", 14f, Retro.CREAM).apply {
+                setShadowLayer(dp(3f), 0f, dp(1f), Color.BLACK)
+                setPadding(dpi(14), dpi(8), dpi(14), dpi(8))
+                setOnClickListener { prefs.edit().putBoolean("rolodex", false).apply(); show(CARDS) }
+            }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
+            return wrap
+        }
+        return ContactsPane(this, people,
+            onCall = { n -> callNumber(n) },
+            onDial = { n -> setNumber(n); show(DIAL) },
+            onBlock = { n -> confirmBlock(n) },
+            onRolodex = { prefs.edit().putBoolean("rolodex", true).apply(); show(CARDS) }
+        ).also { contactsPane = it }
     }
 
     private fun pickNumber(card: Card, then: (String) -> Unit) {

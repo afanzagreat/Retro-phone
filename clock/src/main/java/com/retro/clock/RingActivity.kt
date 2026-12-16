@@ -62,16 +62,18 @@ class RingActivity : Activity() {
             col.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
             col.addView(SteelButton(this, "STOP", accent = true) { finishRinging() }, LinearLayout.LayoutParams(-1, dpi(84)))
         } else {
+            val level = Alarms.get(this, RingService.currentId)?.level ?: 1
             val puzzle: Puzzle = when (Random.nextInt(4)) {
-                0 -> MathPuzzle(this)
-                1 -> MemoryPuzzle(this)
-                2 -> SlidePuzzle(this)
-                else -> DialCodePuzzle(this)
+                0 -> MathPuzzle(this, level)
+                1 -> MemoryPuzzle(this, level)
+                2 -> SlidePuzzle(this, level)
+                else -> DialCodePuzzle(this, level)
             }
             col.addView(Label(this, "WAKE UP  ·  ${puzzle.title}", 15f), LinearLayout.LayoutParams(-1, dpi(44)).apply { topMargin = dpi(8) })
             col.addView(Label(this, "no snooze · solve it to stop the alarm", 10f, dim = true), LinearLayout.LayoutParams(-1, dpi(22)))
             puzzle.onSolved = { finishRinging() }
             col.addView(puzzle, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dpi(10) })
+            col.addView(EmergencyHold(this) { finishRinging() }, LinearLayout.LayoutParams(-1, dpi(44)).apply { topMargin = dpi(12) })
         }
         setContentView(root)
     }

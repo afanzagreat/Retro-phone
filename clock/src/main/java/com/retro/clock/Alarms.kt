@@ -21,7 +21,8 @@ data class Alarm(
     var enabled: Boolean = true,
     var sound: Sound = Sound.BELL,
     var songUri: String? = null,
-    var songName: String? = null
+    var songName: String? = null,
+    var level: Int = 1
 )
 
 object Alarms {
@@ -37,7 +38,7 @@ object Alarms {
                 Alarm(
                     o.getInt("id"), o.getInt("h"), o.getInt("m"), o.getInt("d"), o.getBoolean("on"),
                     runCatching { Sound.valueOf(o.getString("s")) }.getOrDefault(Sound.BELL),
-                    o.optString("u").ifEmpty { null }, o.optString("n").ifEmpty { null }
+                    o.optString("u").ifEmpty { null }, o.optString("n").ifEmpty { null }, o.optInt("l", 2)
                 )
             }.sortedWith(compareBy({ it.hour }, { it.minute })).toMutableList()
         } catch (e: Exception) {
@@ -49,7 +50,7 @@ object Alarms {
         val a = JSONArray()
         list.forEach {
             a.put(JSONObject().put("id", it.id).put("h", it.hour).put("m", it.minute).put("d", it.days)
-                .put("on", it.enabled).put("s", it.sound.name).put("u", it.songUri ?: "").put("n", it.songName ?: ""))
+                .put("on", it.enabled).put("s", it.sound.name).put("u", it.songUri ?: "").put("n", it.songName ?: "").put("l", it.level))
         }
         p(c).edit().putString("alarms", a.toString()).apply()
     }

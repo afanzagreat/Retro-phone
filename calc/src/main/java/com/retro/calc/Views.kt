@@ -43,6 +43,9 @@ object Look {
     private var brand: Typeface? = null
     private var legend: Typeface? = null
     fun dot(c: Context) = dot ?: c.resources.getFont(R.font.dotgothic).also { dot = it }
+    private var printer: Typeface? = null
+    /** Dot-matrix printer lettering for the tape. */
+    fun printer(c: Context) = printer ?: c.resources.getFont(R.font.doto).also { printer = it }
     fun brand(c: Context) = brand ?: c.resources.getFont(R.font.michroma).also { brand = it }
     fun legend(c: Context) = legend ?: c.resources.getFont(R.font.barlow).also { legend = it }
 
@@ -233,7 +236,8 @@ class LedDisplay(c: Context) : View(c) {
 
 // ------------------------------------------------------------------ rubber keys
 
-class RubberKey(c: Context, private val label: String, private val kind: Kind, private val onPress: () -> Unit) : View(c) {
+class RubberKey(c: Context, private val label: String, private val kind: Kind, private val onLong: (() -> Unit)? = null, private val onPress: () -> Unit) : View(c) {
+    private val holdRun = Runnable { onLong?.let { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); it() } }
     enum class Kind { DIGIT, OP, FN }
 
     private val up = Look.bmp(c, R.drawable.rubber_key)
@@ -277,8 +281,10 @@ class RubberKey(c: Context, private val label: String, private val kind: Kind, p
                 Sfx.thock(context)
                 performClick()
                 onPress()
+                if (onLong != null) postDelayed(holdRun, 550)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(holdRun)
                 pressed = false
                 invalidate()
                 animate().cancel()
@@ -356,13 +362,15 @@ class TapeView(c: Context) : View(c) {
         private set
     var editRef: Pair<Int, Int>? = null
         set(v) { field = v; invalidate() }
+    var ghost: List<Row> = emptyList()
+        set(g) { if (g != field) { field = g; invalidate() } }
     var onRowTap: ((Row) -> Unit)? = null
     var onTear: (() -> Unit)? = null
 
     private val paper = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = BitmapShader(Look.bmp(c, R.drawable.paper), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
     }
-    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Look.dot(c) }
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Look.printer(c) }
     private val rule = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; color = Color.argb(150, 43, 37, 53); strokeWidth = c.dp(1f)
         pathEffect = DashPathEffect(floatArrayOf(c.dp(4f), c.dp(3f)), 0f)
@@ -382,11 +390,11 @@ class TapeView(c: Context) : View(c) {
     private var flyAway = 0f
     private var anim: ValueAnimator? = null
 
-    private val rowH get() = context.dp(25f)
+    private val rowH get() = context.dp(27f)
     private fun hOf(k: Row.Kind) = when (k) { Row.Kind.GAP -> rowH * 0.6f; Row.Kind.RULE -> rowH * 0.55f; else -> rowH }
     private val tornEdge get() = context.dp(16f)
     private fun stripW() = min(width * 0.76f, context.dp(320f))
-    private fun contentH() = rows.sumOf { hOf(it.kind).toDouble() }.toFloat() + tornEdge + context.dp(10f)
+    private fun contentH() = (rows + ghost).sumOf { hOf(it.kind).toDouble() }.toFloat() + tornEdge + context.dp(10f)
 
     fun setRows(newRows: List<Row>, printed: Boolean) {
         val before = contentH()
@@ -416,7 +424,7 @@ class TapeView(c: Context) : View(c) {
         val sw = stripW()
         val x0 = (w - sw) / 2
         val x1 = x0 + sw
-        if (rows.isEmpty()) {
+        if (rows.isEmpty() && ghost.isEmpty()) {
             hint.textSize = context.dp(13f)
             canvas.drawText("the tape prints here", w / 2, h * 0.5f, hint)
             r.set(x0, h - context.dp(22f), x1, h + 2f)
@@ -450,7 +458,7 @@ class TapeView(c: Context) : View(c) {
 
         var y = top + tornEdge + context.dp(4f)
         val pad = context.dp(14f)
-        for (row in rows) {
+        for (row in rows + ghost) {
             val rh = hOf(row.kind)
             if (y + rh > -rh && y < h + rh) {
                 val ed = editRef
@@ -463,9 +471,9 @@ class TapeView(c: Context) : View(c) {
                     Row.Kind.RULE -> canvas.drawLine(x0 + pad, y + rh * 0.5f, x1 - pad, y + rh * 0.5f, rule)
                     Row.Kind.GAP -> {}
                     else -> {
-                        ink.textSize = if (row.kind == Row.Kind.HEADER) context.dp(12f) else context.dp(15.5f)
+                        ink.textSize = if (row.kind == Row.Kind.HEADER) context.dp(12.5f) else context.dp(17f)
                         ink.color = if (row.red) Look.RED_INK else Look.INK
-                        ink.alpha = if (row.kind == Row.Kind.TOTAL) 255 else 225
+                        ink.alpha = when (row.kind) { Row.Kind.TOTAL -> 255; Row.Kind.GHOST -> 105; else -> 225 }
                         ink.isFakeBoldText = row.kind == Row.Kind.TOTAL
                         ink.textAlign = Paint.Align.LEFT
                         canvas.drawText(row.label, x0 + pad, base, ink)

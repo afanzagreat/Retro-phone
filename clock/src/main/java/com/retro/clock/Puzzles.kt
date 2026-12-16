@@ -144,9 +144,9 @@ abstract class Puzzle(c: Context) : LinearLayout(c) {
 }
 
 /** Three hard sums in a row. A wrong answer gives you a new sum. */
-class MathPuzzle(c: Context) : Puzzle(c) {
-    override val title = "SOLVE 3 SUMS"
-    private val need = 3
+class MathPuzzle(c: Context, private val level: Int = 2) : Puzzle(c) {
+    private val need = level + 1
+    override val title = if (need == 1) "SOLVE THE SUM" else "SOLVE $need SUMS"
     private var done = 0
     private var answer = 0
     private var typed = ""
@@ -164,7 +164,11 @@ class MathPuzzle(c: Context) : Puzzle(c) {
 
     private fun next() {
         val r = Random
-        val (q, a) = when (r.nextInt(4)) {
+        val (q, a) = if (level == 0) {
+            val x = r.nextInt(12, 60); val y = r.nextInt(12, 40); "$x + $y" to x + y
+        } else if (level == 1) {
+            val x = r.nextInt(12, 30); val y = r.nextInt(3, 8); "$x \u00D7 $y" to x * y
+        } else when (r.nextInt(4)) {
             0 -> { val x = r.nextInt(13, 50); val y = r.nextInt(6, 10); val z = r.nextInt(101, 500); "$x × $y + $z" to x * y + z }
             1 -> { val x = r.nextInt(13, 50); val y = r.nextInt(6, 10); val z = r.nextInt(11, 100); "$x × $y − $z" to x * y - z }
             2 -> { val x = r.nextInt(11, 61); val y = r.nextInt(11, 61); val z = r.nextInt(3, 10); "($x + $y) × $z" to (x + y) * z }
@@ -198,9 +202,9 @@ class MathPuzzle(c: Context) : Puzzle(c) {
 }
 
 /** Watch eight lamps light up in order, then repeat it. A mistake starts a new pattern. */
-class MemoryPuzzle(c: Context) : Puzzle(c) {
+class MemoryPuzzle(c: Context, level: Int = 2) : Puzzle(c) {
     override val title = "REPEAT THE PATTERN"
-    private val length = 8
+    private val length = 4 + 2 * level
     private val info = GlowText(c, 22f)
     private val grid = LampGrid(c) { tapped(it) }
     private var seq = IntArray(0)
@@ -298,10 +302,10 @@ class LampGrid(c: Context, private val onTap: (Int) -> Unit) : View(c) {
 }
 
 /** The classic 8-tile slide puzzle, well shuffled. */
-class SlidePuzzle(c: Context) : Puzzle(c) {
+class SlidePuzzle(c: Context, level: Int = 2) : Puzzle(c) {
     override val title = "PUT 1–8 IN ORDER"
     private val info = GlowText(c, 20f)
-    private val board = SlideBoard(c, { moves -> info.text = "MOVES  $moves" }) { onSolved?.invoke() }
+    private val board = SlideBoard(c, listOf(14, 36, 90)[level.coerceIn(0, 2)], { moves -> info.text = "MOVES  $moves" }) { onSolved?.invoke() }
 
     init {
         info.text = "TAP A TILE NEXT TO THE GAP"
@@ -310,7 +314,7 @@ class SlidePuzzle(c: Context) : Puzzle(c) {
     }
 }
 
-class SlideBoard(c: Context, private val onMove: (Int) -> Unit, private val onDone: () -> Unit) : View(c) {
+class SlideBoard(c: Context, shuffles: Int, private val onMove: (Int) -> Unit, private val onDone: () -> Unit) : View(c) {
     private val tile = Look.bmp(c, R.drawable.slide_tile)
     private val bmp = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val num = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Look.brand(c); textAlign = Paint.Align.CENTER }
@@ -326,7 +330,7 @@ class SlideBoard(c: Context, private val onMove: (Int) -> Unit, private val onDo
     init {
         var gap = 8
         var last = -1
-        repeat(90) {
+        repeat(shuffles) {
             val options = neighbours(gap).filter { it != last }
             val pick = options[Random.nextInt(options.size)]
             cells[gap] = cells[pick]; cells[pick] = 0
@@ -411,7 +415,8 @@ class SlideBoard(c: Context, private val onMove: (Int) -> Unit, private val onDo
 }
 
 /** Dial an 8-digit code on the rotary dial. One wrong digit and you get a new code. */
-class DialCodePuzzle(c: Context) : Puzzle(c) {
+class DialCodePuzzle(c: Context, level: Int = 2) : Puzzle(c) {
+    private val len = 4 + 2 * level.coerceIn(0, 2)
     override val title = "DIAL THE CODE"
     private val codeView = GlowText(c, 30f, inWell = true)
     private val typedView = GlowText(c, 24f)
@@ -426,20 +431,89 @@ class DialCodePuzzle(c: Context) : Puzzle(c) {
     }
 
     private fun newCode() {
-        code = (1..8).map { Random.nextInt(10) }.joinToString("")
+        code = (1..len).map { Random.nextInt(10) }.joinToString("")
         pos = 0
         codeView.text = code.toList().joinToString(" ")
-        typedView.text = "_ ".repeat(8).trim()
+        typedView.text = "_ ".repeat(len).trim()
     }
 
     private fun digit(d: Char) {
         if (d == code[pos]) {
             pos++
-            typedView.text = (code.take(pos).toList() + List(8 - pos) { '_' }).joinToString(" ")
+            typedView.text = (code.take(pos).toList() + List(len - pos) { '_' }).joinToString(" ")
             if (pos == code.length) ticks.postDelayed({ onSolved?.invoke() }, 300)
         } else {
             typedView.shake()
             ticks.postDelayed({ newCode() }, 350)
         }
     }
+}
+
+
+/** Hold for three seconds to switch the alarm off without solving the puzzle. */
+class EmergencyHold(c: Context, private val onDone: () -> Unit) : View(c) {
+    private var start = 0L
+    private var held = false
+    private var fired = false
+    private val r = RectF()
+    private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(24, 24, 27) }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(150, 34, 20) }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.rgb(90, 40, 30) }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Look.brand(c); textAlign = Paint.Align.CENTER }
+
+    init { contentDescription = "Emergency off: hold for three seconds" }
+
+    private fun progress(): Float = if (!held) 0f else ((android.os.SystemClock.uptimeMillis() - start) / 3000f).coerceIn(0f, 1f)
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val rad = h / 2
+        r.set(0f, 0f, w, h)
+        canvas.drawRoundRect(r, rad, rad, bg)
+        val p = progress()
+        if (p > 0f) {
+            canvas.save()
+            canvas.clipRect(0f, 0f, w * p, h)
+            canvas.drawRoundRect(r, rad, rad, fill)
+            canvas.restore()
+        }
+        edge.strokeWidth = context.dp(1.5f)
+        canvas.drawRoundRect(r, rad, rad, edge)
+        val label = when {
+            fired -> "ALARM OFF"
+            held -> "KEEP HOLDING\u2026  ${3 - (p * 3).toInt()}"
+            else -> "EMERGENCY OFF  \u00B7  HOLD 3 SEC"
+        }
+        text.fit(label, w * 0.9f, context.dp(11f))
+        canvas.etched(label, w / 2, h / 2 + text.textSize * 0.36f, text, if (held) Look.GLOW_SOFT else Look.LABEL_DIM)
+        if (held && !fired) {
+            if (p >= 1f) {
+                fired = true
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                onDone()
+            } else postInvalidateOnAnimation()
+        }
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (fired) return true
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                held = true
+                start = android.os.SystemClock.uptimeMillis()
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                parent?.requestDisallowInterceptTouchEvent(true)
+                invalidate()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                held = false
+                if (e.actionMasked == MotionEvent.ACTION_UP) performClick()
+                invalidate()
+            }
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean { super.performClick(); return true }
 }

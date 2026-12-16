@@ -334,10 +334,28 @@ class MainActivity : Activity() {
         editSong = EtchLine(this, 10f, dim = true).apply { text = songLine(a) }
         col.addView(editSong, LinearLayout.LayoutParams(-1, dpi(22)))
 
+        col.addView(EtchLine(this, 11f).apply { text = "PUZZLE" }, LinearLayout.LayoutParams(-1, dpi(24)).apply { topMargin = dpi(6) })
+        val levels = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val levelButtons = mutableListOf<LampButton>()
+        listOf("EASY", "MEDIUM", "HARD").forEachIndexed { i, l ->
+            val b = LampButton(this, l, a.level == i, radio = true) { _ ->
+                a.level = i
+                levelButtons.forEachIndexed { k, btn -> btn.on = k == i }
+            }
+            levelButtons.add(b)
+            levels.addView(b, LinearLayout.LayoutParams(0, dpi(62), 1f))
+        }
+        col.addView(levels)
+
         col.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
         col.addView(EtchLine(this, 10f).apply { text = "A RANDOM HARD PUZZLE STOPS IT  ·  NO SNOOZE" }, LinearLayout.LayoutParams(-1, dpi(26)))
         val buttonsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         buttonsRow.addView(SteelButton(this, "CANCEL") { closeEditor() }, LinearLayout.LayoutParams(0, dpi(54), 1f).apply { rightMargin = dpi(6) })
+        buttonsRow.addView(SteelButton(this, "TEST") {
+            if (a.sound == Sound.SONG && a.songUri == null) a.sound = Sound.BELL
+            Alarms.put(this, a.copy(enabled = a.enabled || isNew))
+            RingService.test(this, a.id)
+        }, LinearLayout.LayoutParams(0, dpi(54), 1f).apply { rightMargin = dpi(6) })
         if (!isNew) buttonsRow.addView(SteelButton(this, "DELETE") { Alarms.delete(this, a.id); closeEditor() },
             LinearLayout.LayoutParams(0, dpi(54), 1f).apply { rightMargin = dpi(6) })
         buttonsRow.addView(SteelButton(this, "SAVE", accent = true) {

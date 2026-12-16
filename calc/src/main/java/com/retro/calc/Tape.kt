@@ -52,7 +52,7 @@ data class Row(
     val session: Int = -1,
     val line: Int = -1
 ) {
-    enum class Kind { HEADER, LINE, RULE, TOTAL, NOTE, GAP }
+    enum class Kind { HEADER, LINE, RULE, TOTAL, NOTE, GAP, GHOST }
 }
 
 object Fmt {
@@ -171,7 +171,7 @@ class Tape {
     fun asText(): String = rows().joinToString("\n") { r ->
         when (r.kind) {
             Row.Kind.RULE -> "----------------------------"
-            Row.Kind.GAP -> ""
+            Row.Kind.GAP, Row.Kind.GHOST -> ""
             else -> r.label.padEnd(12) + r.amount.padStart(16)
         }
     }
@@ -320,6 +320,40 @@ class Calc(val tape: Tape) {
         } else if (pending != null) {
             pending = null
         }
+    }
+
+    /** Pale, not-yet-printed lines: the number being typed and the total so far. */
+    fun ghostRows(): List<Row> {
+        if (edit != null) return emptyList()
+        val s = tape.open() ?: return emptyList()
+        val run = s.after.lastOrNull() ?: return emptyList()
+        val p = pending
+        val x = entry?.let { parse(it) }
+        if (p != null && x != null) {
+            val total = applyOp(run, p, x)
+            val money = s.money || p in MONEY_OPS
+            val label = when (p) {
+                Op.ADD -> "+"
+                Op.SUB -> "\u2212"
+                Op.MUL -> "\u00D7"
+                Op.DIV -> "\u00F7"
+                Op.PCT_ADD -> "+${Fmt.pct(x)}%"
+                Op.PCT_SUB -> "\u2212${Fmt.pct(x)}%"
+                Op.SPLIT -> "\u00F7 ${Fmt.pct(x)} PEOPLE"
+                else -> ""
+            }
+            val amount = if (p in MONEY_OPS) "" else Fmt.amount(x, s.money)
+            return listOf(Row(label, amount, false, Row.Kind.GHOST), Row("SO FAR", Fmt.amount(total, money), false, Row.Kind.GHOST))
+        }
+        return listOf(Row("SO FAR", Fmt.amount(run, s.money), false, Row.Kind.GHOST))
+    }
+
+    /** Throws away the whole sum being worked on (not the printed ones). */
+    fun clearSum() {
+        edit = null
+        entry = null
+        pending = null
+        tape.open()?.let { tape.sessions.remove(it); print() }
     }
 
     fun clear() {

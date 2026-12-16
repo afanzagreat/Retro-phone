@@ -64,6 +64,7 @@ class RingService : Service() {
         val timer = intent?.getBooleanExtra("timer", false) ?: false
         val id = intent?.getIntExtra("id", -1) ?: -1
         isTimer = timer
+        currentId = id
         startForeground(NOTIFICATION_ID, notification(timer), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         if (!ringing) {
             ringing = true
@@ -181,6 +182,12 @@ class RingService : Service() {
         private const val NOTIFICATION_ID = 7
         @Volatile var ringing = false
         @Volatile var isTimer = false
+        @Volatile var currentId = -1
+
+        /** Ring an alarm right now, to try it out. */
+        fun test(c: Context, id: Int) {
+            c.startForegroundService(Intent(c, RingService::class.java).putExtra("id", id).putExtra("timer", false))
+        }
 
         fun stop(c: Context) {
             c.startService(Intent(c, RingService::class.java).setAction(ACTION_STOP))
