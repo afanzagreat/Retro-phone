@@ -34,6 +34,7 @@ class MainActivity : Activity() {
 
     private lateinit var root: BlackSteel
     private lateinit var tubes: NixieDisplay
+    private lateinit var hourglass: HourglassView
     private lateinit var subline: EtchLine
     private lateinit var content: FrameLayout
     private lateinit var extra: FrameLayout
@@ -70,6 +71,17 @@ class MainActivity : Activity() {
         val well = WellFrame(this)
         tubes = NixieDisplay(this)
         well.addView(tubes, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dpi(6), dpi(10), dpi(6), dpi(10)) })
+        hourglass = HourglassView(this).apply {
+            elapsed = { Stopwatch.elapsed() }
+            running = { Stopwatch.running }
+            onFlipRestart = {
+                Stopwatch.reset()
+                Stopwatch.start()
+                if (mode == STOPWATCH) show(STOPWATCH)
+            }
+            visibility = View.GONE
+        }
+        well.addView(hourglass, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dpi(6), dpi(8), dpi(6), dpi(8)) })
         col.addView(well, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dpi(6) })
 
         subline = EtchLine(this, 13f)
@@ -122,6 +134,8 @@ class MainActivity : Activity() {
         runToggle = null
         laps = null
         tubes.onDrag = null
+        tubes.visibility = if (m == STOPWATCH) View.GONE else View.VISIBLE
+        hourglass.visibility = if (m == STOPWATCH) View.VISIBLE else View.GONE
         val v = when (m) {
             CLOCK -> clockPane()
             ALARMS -> alarmsPane()
@@ -172,13 +186,17 @@ class MainActivity : Activity() {
                 runToggle?.let { if (it.on != (end > 0)) it.on = end > 0 }
             }
             STOPWATCH -> {
+                hourglass.invalidate()
                 val t = Stopwatch.elapsed()
                 val cs = (t / 10) % 100
                 val sec = (t / 1000) % 60
                 val min = (t / 60_000) % 100
                 tubes.show("%02d%02d".format(min, sec), true)
-                subline.text = "%02d:%02d.%02d".format(min, sec, cs) + "   \u00B7   " +
-                    (if (Stopwatch.running) "RUNNING" else if (t > 0) "STOPPED" else "READY")
+                subline.text = when {
+                    Stopwatch.running -> "RUNNING  \u00B7  TURN PHONE OVER TO RESTART"
+                    t > 0 -> "STOPPED  \u00B7  %02d:%02d.%02d".format(min, sec, cs)
+                    else -> "FLIP RUN  \u00B7  OR TURN THE PHONE OVER"
+                }
             }
         }
     }
