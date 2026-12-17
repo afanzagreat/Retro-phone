@@ -11,8 +11,8 @@ android {
         applicationId = "com.retro.clock"
         minSdk = 29
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
     }
 
     // Same fixed key as Retro Phone, so updates install over each other.

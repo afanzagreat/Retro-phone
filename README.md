@@ -29,4 +29,4 @@ A separate app in `clock/`: nixie tubes in a black steel instrument case, switch
 - **Clock:** glowing nixie hours and minutes, small tubes for seconds, a blinking neon colon.
 - **Alarms:** set the time by dragging the tubes, pick days with jewel lamps, and choose a sound per alarm (twin bell, a soft chime that gets louder, or your own song).
 - **Waking up:** no snooze. The alarm volume is held at maximum and the volume buttons do nothing. It stops only when you solve a random hard puzzle: three sums, an 8-lamp memory pattern, the 8-tile slide puzzle, or an 8-digit code on the rotary dial.
-- **Timer** and **stopwatch** with laps.
+- **Timer** as a black steel hourglass: glowing sand drains over the time you set, leans when you tilt the phone; turn the phone over to restart. **Stopwatch** on the nixie tubes, with laps.

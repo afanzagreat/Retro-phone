@@ -72,12 +72,26 @@ class MainActivity : Activity() {
         tubes = NixieDisplay(this)
         well.addView(tubes, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dpi(6), dpi(10), dpi(6), dpi(10)) })
         hourglass = HourglassView(this).apply {
-            elapsed = { Stopwatch.elapsed() }
-            running = { Stopwatch.running }
+            progress = {
+                val set = Alarms.timerSet(this@MainActivity).toFloat()
+                if (set <= 0f) 0f else 1f - timerLeft() / set
+            }
+            flowing = { Alarms.timerEnd(this@MainActivity) > 0 }
+            label = {
+                val s = (timerLeft() + 999) / 1000
+                "%02d:%02d".format((s / 60).coerceAtMost(99), s % 60)
+            }
             onFlipRestart = {
-                Stopwatch.reset()
-                Stopwatch.start()
-                if (mode == STOPWATCH) show(STOPWATCH)
+                Alarms.resetTimer(this@MainActivity)
+                Alarms.startTimer(this@MainActivity)
+                if (mode == TIMER) show(TIMER)
+            }
+            onDrag = { step ->
+                if (Alarms.timerEnd(this@MainActivity) == 0L) {
+                    val mins = (Alarms.timerSet(this@MainActivity) / 60_000 + step).coerceIn(1, 99)
+                    Alarms.setTimerLength(this@MainActivity, mins * 60_000L)
+                    updateDisplay()
+                }
             }
             visibility = View.GONE
         }
@@ -134,8 +148,8 @@ class MainActivity : Activity() {
         runToggle = null
         laps = null
         tubes.onDrag = null
-        tubes.visibility = if (m == STOPWATCH) View.GONE else View.VISIBLE
-        hourglass.visibility = if (m == STOPWATCH) View.VISIBLE else View.GONE
+        tubes.visibility = if (m == TIMER) View.GONE else View.VISIBLE
+        hourglass.visibility = if (m == TIMER) View.VISIBLE else View.GONE
         val v = when (m) {
             CLOCK -> clockPane()
             ALARMS -> alarmsPane()
@@ -179,26 +193,30 @@ class MainActivity : Activity() {
                 val s = (left + 999) / 1000
                 tubes.show("%02d%02d".format((s / 60).coerceAtMost(99), s % 60), true)
                 subline.text = when {
-                    end > 0 -> "RUNNING"
+                    end > 0 -> "RUNNING  \u00B7  TURN PHONE OVER TO RESTART"
                     left < Alarms.timerSet(this) -> "PAUSED"
-                    else -> "DRAG THE TUBES UP OR DOWN TO SET"
+                    else -> "DRAG THE GLASS UP OR DOWN TO SET"
                 }
                 runToggle?.let { if (it.on != (end > 0)) it.on = end > 0 }
+                hourglass.invalidate()
             }
             STOPWATCH -> {
-                hourglass.invalidate()
                 val t = Stopwatch.elapsed()
                 val cs = (t / 10) % 100
                 val sec = (t / 1000) % 60
                 val min = (t / 60_000) % 100
                 tubes.show("%02d%02d".format(min, sec), true)
-                subline.text = when {
-                    Stopwatch.running -> "RUNNING  \u00B7  TURN PHONE OVER TO RESTART"
-                    t > 0 -> "STOPPED  \u00B7  %02d:%02d.%02d".format(min, sec, cs)
-                    else -> "FLIP RUN  \u00B7  OR TURN THE PHONE OVER"
-                }
+                subline.text = "%02d:%02d.%02d".format(min, sec, cs) + "   \u00B7   " +
+                    (if (Stopwatch.running) "RUNNING" else if (t > 0) "STOPPED" else "READY")
             }
         }
+    }
+
+    /** Time left on the timer, running or not. */
+    private fun timerLeft(): Long {
+        val end = Alarms.timerEnd(this)
+        return if (end > 0) (end - System.currentTimeMillis()).coerceAtLeast(0)
+        else Alarms.timerLeft(this).takeIf { it > 0 } ?: Alarms.timerSet(this)
     }
 
     private fun hhmm(h: Int, m: Int): String {
@@ -429,16 +447,6 @@ class MainActivity : Activity() {
     // ---------------- timer ----------------
 
     private fun timerPane(): View {
-        tubes.onDrag = { pair, step ->
-            if (Alarms.timerEnd(this) == 0L) {
-                val cur = (Alarms.timerLeft(this).takeIf { it > 0 } ?: Alarms.timerSet(this)) / 1000
-                var m = cur / 60
-                var s = cur % 60
-                if (pair == 0) m = (m + step).coerceIn(0, 99) else s = (s + step + 60) % 60
-                Alarms.setTimerLength(this, ((m * 60 + s) * 1000).coerceAtLeast(1000))
-                updateDisplay()
-            }
-        }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (m in listOf(1, 5, 10, 25)) {

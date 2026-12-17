@@ -27,17 +27,21 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * The stopwatch as a black steel hourglass. Glowing sand drains over each minute, then the
- * glass turns over by itself. The sand leans as you tilt the phone; turn the phone upside down
- * to flip it and start again from zero. The time is engraved on the base.
+ * The timer as a black steel hourglass. Glowing sand drains over the whole time you set.
+ * The sand leans as you tilt the phone; turn the phone upside down to turn the glass over and
+ * start the timer again. Drag the glass up or down to set the minutes. Time left is engraved on the base.
  *
  * Art (see art/hourglass_art.py) is 700 x 1100 with the neck at 350,550; [halfWidth] must match it.
  */
 class HourglassView(c: Context) : View(c), SensorEventListener {
 
-    var elapsed: () -> Long = { 0L }
-    var running: () -> Boolean = { false }
+    /** 0 = all sand on top, 1 = all run through. */
+    var progress: () -> Float = { 0f }
+    var flowing: () -> Boolean = { false }
+    var label: () -> String = { "" }
     var onFlipRestart: (() -> Unit)? = null
+    /** +1 / -1 steps while dragging the glass up or down (null = not draggable). */
+    var onDrag: ((Int) -> Unit)? = null
 
     private val back = Look.bmp(c, R.drawable.hg_back)
     private val glass = Look.bmp(c, R.drawable.hg_glass)
@@ -78,7 +82,6 @@ class HourglassView(c: Context) : View(c), SensorEventListener {
     private var tiltTarget = 0f
     private var flipAngle = 0f
     private var flipping = false
-    private var minuteSeen = -1L
     private var upsideSince = 0L
     private var lastRestart = 0L
 
@@ -114,32 +117,25 @@ class HourglassView(c: Context) : View(c), SensorEventListener {
         canvas.translate((width - W * s) / 2, (height - H * s) / 2)
         canvas.scale(s, s)
 
-        val e = elapsed()
-        val minute = e / 60_000
-        if (minuteSeen < 0 || minute < minuteSeen) minuteSeen = minute
-        if (minute > minuteSeen && !flipping) { minuteSeen = minute; turnOver() }
-        val p = when {
-            flipping -> 1f
-            e <= 0L -> 0f
-            else -> (e % 60_000) / 60_000f
-        }
+        val p = if (flipping) 1f else progress().coerceIn(0f, 1f)
+        val flows = flowing() && !flipping && p > 0f && p < 1f
 
         tilt += (tiltTarget - tilt) * 0.18f
         canvas.save()
         canvas.rotate(flipAngle, CX, CY)
         canvas.drawBitmap(back, 0f, 0f, bmp)
-        drawSand(canvas, p, (tilt - flipAngle).coerceIn(-50f, 50f), running() && !flipping && e > 0)
+        drawSand(canvas, p, (tilt - flipAngle).coerceIn(-50f, 50f), flows)
         canvas.drawBitmap(glass, 0f, 0f, bmp)
         canvas.drawBitmap(frame, 0f, 0f, bmp)
         canvas.restore()
 
-        // time engraved on the base
-        val label = "%02d:%02d.%02d".format((e / 60_000) % 100, (e / 1000) % 60, (e / 10) % 100)
-        engrave.fit(label, W - 190f, 46f)
-        canvas.etched(label, CX, 1030f + engrave.textSize * 0.36f, engrave, if (running()) Look.GLOW else Look.LABEL)
+        // time left, engraved on the base
+        val text = label()
+        engrave.fit(text, W - 190f, 50f)
+        canvas.etched(text, CX, 1030f + engrave.textSize * 0.36f, engrave, if (flows) Look.GLOW else Look.LABEL)
         canvas.restore()
 
-        if (running() || flipping || abs(tiltTarget - tilt) > 0.05f) postInvalidateOnAnimation()
+        if (flows || flipping || abs(tiltTarget - tilt) > 0.05f) postInvalidateOnAnimation()
     }
 
     private fun drawSand(canvas: Canvas, p: Float, tiltDeg: Float, flowing: Boolean) {
@@ -260,9 +256,10 @@ class HourglassView(c: Context) : View(c), SensorEventListener {
             if (now - upsideSince > 350 && now - lastRestart > 2500 && !flipping) {
                 lastRestart = now
                 upsideSince = 0L
-                onFlipRestart?.invoke()
-                minuteSeen = 0
-                turnOver()
+                if (onFlipRestart != null) {
+                    onFlipRestart?.invoke()
+                    turnOver()
+                }
             }
         } else {
             upsideSince = 0L
@@ -270,6 +267,38 @@ class HourglassView(c: Context) : View(c), SensorEventListener {
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    // ---------------- drag to set ----------------
+
+    private var lastY = 0f
+    private var acc = 0f
+
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        val cb = onDrag ?: return false
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                lastY = e.y; acc = 0f
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                acc += lastY - e.y
+                lastY = e.y
+                val step = context.dp(16f)
+                while (abs(acc) >= step) {
+                    val dir = if (acc > 0) 1 else -1
+                    acc -= dir * step
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    Sfx.click(context)
+                    cb(dir)
+                    invalidate()
+                }
+            }
+            android.view.MotionEvent.ACTION_UP -> performClick()
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean { super.performClick(); return true }
 
     companion object {
         const val W = 700f
